@@ -40,54 +40,54 @@
 
   <!-- Base Architectural Card -->
   <g clip-path="url(#clip-card-light-cyan)">
-    <rect x="1" y="1" width="848" height="344" fill="#fafcfe"/>
+    <rect x="1" y="1" width="848" height="344" fill="#ffffff"/>
     <rect x="1" y="1" width="848" height="344" fill="url(#grid24-light-cyan)"/>
     <rect x="1" y="1" width="848" height="344" fill="url(#rad-light-cyan)"/>
     <!-- Left Domain Accent Spine -->
     <rect x="1" y="1" width="4.5" height="344" fill="#0284c7"/>
   </g>
-  <rect x="1" y="1" width="848" height="344" rx="10" fill="none" stroke="#cbd5e1" stroke-width="1"/>
+  <rect x="1" y="1" width="848" height="344" rx="10" fill="none" stroke="#94a3b8" stroke-width="1.2"/>
   <g fill="none" stroke="#0284c7" stroke-width="1.5" stroke-opacity="0.58" stroke-linecap="square"><path d="M 12.0 19.0 L 12.0 10.0 L 21.0 10.0"/><path d="M 829.0 10.0 L 838.0 10.0 L 838.0 19.0"/><path d="M 12.0 327.0 L 12.0 336.0 L 21.0 336.0"/><path d="M 829.0 336.0 L 838.0 336.0 L 838.0 327.0"/></g>
   <text x="24" y="30" class="mono" font-size="10.2" font-weight="700" fill="#0284c7" letter-spacing="0.9">SYSTEM ARCHITECTURE // ASYNC SSE GATEWAY · RADIX-TREE SCHEDULER · TRITON PAGED ENGINE</text>
-  <text x="826" y="30" class="mono" font-size="9" fill="#64748b" text-anchor="end">QWEN2.5-0.5B (24L · 14Q/2KV)</text>
+  <text x="826" y="30" class="mono" font-size="9" fill="#475569" text-anchor="end">QWEN2.5-0.5B (24L · 14Q/2KV)</text>
   <line x1="24" y1="40" x2="826" y2="40" stroke="#dbe4ee" stroke-width="1"/>
   <rect x="24" y="54" width="156" height="276" rx="8" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.1"/>
-  <text x="34" y="70" class="mono" font-size="8.4" font-weight="700" fill="#64748b">INGRESS EVENT LOOP</text>
+  <text x="34" y="70" class="mono" font-size="8.4" font-weight="700" fill="#475569">INGRESS EVENT LOOP</text>
   <rect x="34.0" y="80.0" width="136.0" height="78.0" rx="6" fill="#ffffff" stroke="#0284c7" stroke-width="1.15"/>
   <text x="44.0" y="98.0" class="sans" font-size="10.8" font-weight="700" fill="#0284c7">Async SSE Gateway</text>
   <text x="44.0" y="112.5" class="mono" font-size="8.35" fill="#334155">asyncio (epoll) loop</text>
-  <text x="44.0" y="125.5" class="mono" font-size="8.35" fill="#64748b">Pre-Warmed Hot Paths</text>
+  <text x="44.0" y="125.5" class="mono" font-size="8.35" fill="#475569">Pre-Warmed Hot Paths</text>
   <rect x="42.0" y="135.0" width="120.0" height="16.5" rx="3.5" fill="#f0f9ff" stroke="#bae6fd" stroke-width="0.9"/><text x="102.0" y="146.5" class="mono" font-size="8.4" font-weight="700" fill="#0284c7" text-anchor="middle">2.45 ms Max Jitter</text>
   <rect x="34.0" y="174.0" width="136.0" height="68.0" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.15"/>
   <text x="44.0" y="192.0" class="sans" font-size="10.8" font-weight="700" fill="#0f172a">API &amp; Fault Guards</text>
   <text x="44.0" y="206.5" class="mono" font-size="8.35" fill="#334155">400 NaN · 409 Dup ID</text>
-  <text x="44.0" y="219.5" class="mono" font-size="8.35" fill="#64748b">UTF-8 Delta Decode</text>
-  <text x="44.0" y="232.5" class="mono" font-size="8.35" fill="#64748b">Error Sentinel Notify</text>
+  <text x="44.0" y="219.5" class="mono" font-size="8.35" fill="#475569">UTF-8 Delta Decode</text>
+  <text x="44.0" y="232.5" class="mono" font-size="8.35" fill="#475569">Error Sentinel Notify</text>
   <rect x="34.0" y="254.0" width="136.0" height="64.0" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.15"/>
   <text x="44.0" y="272.0" class="sans" font-size="10.8" font-weight="700" fill="#0f172a">Disconnect GC</text>
   <text x="44.0" y="286.5" class="mono" font-size="8.35" fill="#334155">Instant KV Reclaim</text>
-  <text x="44.0" y="299.5" class="mono" font-size="8.35" fill="#64748b">Bounded stop() Abort</text>
-  <text x="44.0" y="312.5" class="mono" font-size="8.35" fill="#64748b">Zero-Deadlock Close</text>
+  <text x="44.0" y="299.5" class="mono" font-size="8.35" fill="#475569">Bounded stop() Abort</text>
+  <text x="44.0" y="312.5" class="mono" font-size="8.35" fill="#475569">Zero-Deadlock Close</text>
   <rect x="216" y="54" width="324" height="276" rx="8" fill="#f0f9ff" fill-opacity="0.45" stroke="#0284c7" stroke-width="1.15" stroke-dasharray="5 3"/>
   <text x="228" y="70" class="mono" font-size="8.6" font-weight="700" fill="#0284c7">BACKGROUND GPU WORKER THREAD</text>
-  <text x="530" y="70" class="mono" font-size="7.8" fill="#64748b" text-anchor="end">GIL-RELEASED</text>
+  <text x="530" y="70" class="mono" font-size="7.8" fill="#475569" text-anchor="end">GIL-RELEASED</text>
   <rect x="226" y="79" width="304" height="116" rx="6" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1"/>
-  <text x="236" y="94" class="mono" font-size="8.2" font-weight="700" fill="#64748b">CONTROL PLANE // SCHEDULING &amp; PREFIX CACHE</text>
+  <text x="236" y="94" class="mono" font-size="8.2" font-weight="700" fill="#475569">CONTROL PLANE // SCHEDULING &amp; PREFIX CACHE</text>
   <rect x="234.0" y="102.0" width="134.0" height="84.0" rx="6" fill="#ffffff" stroke="#bae6fd" stroke-width="1.15"/>
   <text x="244.0" y="120.0" class="sans" font-size="10.8" font-weight="700" fill="#0f172a">Chunked-Prefill</text>
   <text x="244.0" y="134.5" class="mono" font-size="8.35" fill="#334155">budget = 96 tokens</text>
-  <text x="244.0" y="147.5" class="mono" font-size="8.35" fill="#64748b">kv_computed FSM</text>
+  <text x="244.0" y="147.5" class="mono" font-size="8.35" fill="#475569">kv_computed FSM</text>
   <rect x="242.0" y="163.0" width="118.0" height="16.5" rx="3.5" fill="#f0f9ff" stroke="#bae6fd" stroke-width="0.9"/><text x="301.0" y="174.5" class="mono" font-size="8.4" font-weight="700" fill="#0284c7" text-anchor="middle">-90.5% ITL P99</text>
   <rect x="386.0" y="102.0" width="136.0" height="84.0" rx="6" fill="#ffffff" stroke="#bae6fd" stroke-width="1.15"/>
   <text x="396.0" y="120.0" class="sans" font-size="10.8" font-weight="700" fill="#0f172a">heapq Radix-Tree</text>
   <text x="396.0" y="134.5" class="mono" font-size="8.35" fill="#334155">O(log N) Edge-Split</text>
-  <text x="396.0" y="147.5" class="mono" font-size="8.35" fill="#64748b">CoW Lock Downgrade</text>
+  <text x="396.0" y="147.5" class="mono" font-size="8.35" fill="#475569">CoW Lock Downgrade</text>
   <rect x="394.0" y="163.0" width="120.0" height="16.5" rx="3.5" fill="#f0f9ff" stroke="#bae6fd" stroke-width="0.9"/><text x="454.0" y="174.5" class="mono" font-size="8.4" font-weight="700" fill="#0284c7" text-anchor="middle">83.8% Prefix Hit</text>
   <path d="M 368 144 L 384 144" fill="none" stroke="#0284c7" stroke-width="1.5" stroke-opacity="0.38" marker-start="url(#arr-cy)" marker-end="url(#arr-cy)"/><path d="M 368 144 L 384 144" class="pkt flow-f3" stroke="#0369a1" stroke-width="2.1"/>
   <path d="M 301 195 L 301 213" fill="none" stroke="#0284c7" stroke-width="1.5" stroke-opacity="0.38" marker-start="url(#arr-cy)" marker-end="url(#arr-cy)"/><path d="M 301 195 L 301 213" class="pkt flow-f2" stroke="#0369a1" stroke-width="2.1"/>
   <path d="M 454 195 L 454 213" fill="none" stroke="#0284c7" stroke-width="1.5" stroke-opacity="0.38" marker-start="url(#arr-cy)" marker-end="url(#arr-cy)"/><path d="M 454 195 L 454 213" class="pkt flow-f2" stroke="#0369a1" stroke-width="2.1"/>
   <rect x="226" y="214" width="304" height="106" rx="6" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1"/>
-  <text x="236" y="229" class="mono" font-size="8.2" font-weight="700" fill="#64748b">MEMORY PLANE // OS VIRTUALIZED KV PAGES</text>
+  <text x="236" y="229" class="mono" font-size="8.2" font-weight="700" fill="#475569">MEMORY PLANE // OS VIRTUALIZED KV PAGES</text>
   <rect x="234.0" y="237.0" width="138.0" height="74.0" rx="6" fill="#ffffff" stroke="#bae6fd" stroke-width="1.15"/>
   <text x="244.0" y="255.0" class="sans" font-size="10.8" font-weight="700" fill="#0f172a">16-tok GPU Pool</text>
   <text x="244.0" y="269.5" class="mono" font-size="8.35" fill="#334155">RefCount + CoW Pages</text>
@@ -95,7 +95,7 @@
   <rect x="402.0" y="237.0" width="120.0" height="74.0" rx="6" fill="#fffbeb" stroke="#d97706" stroke-width="1.15"/>
   <text x="412.0" y="255.0" class="sans" font-size="10.8" font-weight="700" fill="#d97706">CPU Pinned</text>
   <text x="412.0" y="269.5" class="mono" font-size="8.35" fill="#334155">LIFO Async Swap</text>
-  <text x="412.0" y="282.5" class="mono" font-size="8.35" fill="#64748b">0-Leak Rollback</text>
+  <text x="412.0" y="282.5" class="mono" font-size="8.35" fill="#475569">0-Leak Rollback</text>
   <path d="M 372 274 L 400 274" fill="none" stroke="#d97706" stroke-width="1.5" stroke-opacity="0.38" stroke-dasharray="4 3" marker-start="url(#arr-am)" marker-end="url(#arr-am)"/><path d="M 372 274 L 400 274" class="pkt flow-f3" stroke="#d97706" stroke-width="2.1"/>
   <text x="386" y="266" class="mono" font-size="7.5" font-weight="700" fill="#d97706" text-anchor="middle">LIFO</text>
   <rect x="576" y="54" width="250" height="276" rx="8" fill="#f1f5f9" stroke="#0284c7" stroke-width="1.2"/>
@@ -103,12 +103,12 @@
   <rect x="588.0" y="79.0" width="226.0" height="62.0" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.15"/>
   <text x="598.0" y="97.0" class="sans" font-size="10.8" font-weight="700" fill="#0f172a">Ragged Model Runner</text>
   <text x="598.0" y="111.5" class="mono" font-size="8.35" fill="#334155">Zero .flatten() · Stride Checked</text>
-  <text x="598.0" y="124.5" class="mono" font-size="8.35" fill="#64748b">Warmup M={4..768} · Top-K/P</text>
+  <text x="598.0" y="124.5" class="mono" font-size="8.35" fill="#475569">Warmup M={4..768} · Top-K/P</text>
   <path d="M 701 141 L 701 153" fill="none" stroke="#0284c7" stroke-width="1.5" stroke-opacity="0.38" marker-end="url(#arr-cy)"/><path d="M 701 141 L 701 153" class="pkt flow-f1" stroke="#0369a1" stroke-width="2.1"/>
   <rect x="588.0" y="155.0" width="226.0" height="80.0" rx="6" fill="#f0f9ff" stroke="#0284c7" stroke-width="1.15"/>
   <text x="598.0" y="173.0" class="sans" font-size="10.8" font-weight="700" fill="#0284c7">Triton PagedAttention</text>
   <text x="598.0" y="187.5" class="mono" font-size="8.35" fill="#334155">GQA 7:1 → BLOCK_G=16 TC tl.dot</text>
-  <text x="598.0" y="200.5" class="mono" font-size="8.35" fill="#64748b">Zero-Trunc Split-KV · Grid-Stride</text>
+  <text x="598.0" y="200.5" class="mono" font-size="8.35" fill="#475569">Zero-Trunc Split-KV · Grid-Stride</text>
   <rect x="596.0" y="212.0" width="210.0" height="16.5" rx="3.5" fill="#ffffff" stroke="#bae6fd" stroke-width="0.9"/><text x="701.0" y="223.5" class="mono" font-size="8.4" font-weight="700" fill="#0284c7" text-anchor="middle">65.4 μs (1.76×) · 0.22 MB</text>
   <path d="M 701 235 L 701 247" fill="none" stroke="#059669" stroke-width="1.5" stroke-opacity="0.38" marker-end="url(#arr-em)"/><path d="M 701 235 L 701 247" class="pkt flow-f2" stroke="#047857" stroke-width="2.1"/>
   <rect x="588.0" y="249.0" width="226.0" height="71.0" rx="6" fill="#ecfdf5" stroke="#059669" stroke-width="1.15"/>
@@ -116,11 +116,11 @@
   <text x="598.0" y="281.5" class="mono" font-size="8.35" fill="#334155">.cu FusedAddRMSNorm + SwiGLU</text>
   <rect x="596.0" y="297.0" width="210.0" height="16.5" rx="3.5" fill="#ffffff" stroke="#a7f3d0" stroke-width="0.9"/><text x="701.0" y="308.5" class="mono" font-size="8.4" font-weight="700" fill="#059669" text-anchor="middle">814→400 (-50.9%) · 15.28 ms</text>
   <path d="M 180 108 L 214 108" fill="none" stroke="#0284c7" stroke-width="1.5" stroke-opacity="0.38" marker-end="url(#arr-cy)"/><path d="M 180 108 L 214 108" class="pkt flow-f1" stroke="#0369a1" stroke-width="2.1"/>
-  <text x="197" y="101" class="mono" font-size="7.4" fill="#64748b" text-anchor="middle">req</text>
+  <text x="197" y="101" class="mono" font-size="7.4" fill="#475569" text-anchor="middle">req</text>
   <path d="M 214 134 L 180 134" fill="none" stroke="#0284c7" stroke-width="1.5" stroke-opacity="0.38" marker-end="url(#arr-cy)"/><path d="M 214 134 L 180 134" class="pkt flow-r1" stroke="#0369a1" stroke-width="2.1"/>
   <text x="197" y="146" class="mono" font-size="7.1" fill="#0284c7" text-anchor="middle">SSE</text>
   <path d="M 540 112 L 574 112" fill="none" stroke="#0284c7" stroke-width="1.5" stroke-opacity="0.38" marker-end="url(#arr-cy)"/><path d="M 540 112 L 574 112" class="pkt flow-f1" stroke="#0369a1" stroke-width="2.1"/>
-  <text x="557" y="105" class="mono" font-size="7.4" fill="#64748b" text-anchor="middle">batch</text>
+  <text x="557" y="105" class="mono" font-size="7.4" fill="#475569" text-anchor="middle">batch</text>
   <path d="M 540 196 L 574 196" fill="none" stroke="#0284c7" stroke-width="1.5" stroke-opacity="0.38" marker-end="url(#arr-cy)"/><path d="M 540 196 L 574 196" class="pkt flow-f2" stroke="#0369a1" stroke-width="2.1"/>
-  <text x="557" y="189" class="mono" font-size="7.4" fill="#64748b" text-anchor="middle">pages</text>
+  <text x="557" y="189" class="mono" font-size="7.4" fill="#475569" text-anchor="middle">pages</text>
 </svg>

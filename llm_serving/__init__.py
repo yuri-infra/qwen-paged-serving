@@ -1,5 +1,5 @@
 """
-AI Infra Project 1: High-Throughput LLM Serving Engine
+qwen-paged-serving: High-Throughput LLM Serving Engine
 (Real Triton PagedAttention + Project 3 Native .cu FusedAddRMSNorm/SwiGLU + Heap-Based RadixTree + Preemptive Swap-Out/Swap-In Scheduler + Qwen2.5 Real Weights + Threaded Non-Blocking SSE Gateway)
 """
 

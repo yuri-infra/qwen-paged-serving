@@ -1,16 +1,16 @@
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/yuri-infra/qwen-paged-serving/main/assets/hero-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/yuri-infra/qwen-paged-serving/main/assets/hero-light.svg">
-  <img alt="qwen-paged-serving — GPU Systems Lab 02" src="https://raw.githubusercontent.com/yuri-infra/qwen-paged-serving/main/assets/hero-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/yuri-infra/qwen-paged-serving/main/assets/hero-dark.svg?v=3">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/yuri-infra/qwen-paged-serving/main/assets/hero-light.svg?v=3">
+  <img alt="qwen-paged-serving — GPU Systems Lab 02" src="https://raw.githubusercontent.com/yuri-infra/qwen-paged-serving/main/assets/hero-light.svg?v=3" width="100%">
 </picture>
 
 <p align="center">
-  <a href="https://yuri-infra.github.io/#serving"><strong>⚡ Live Serving Simulator ↗</strong></a> &nbsp;·&nbsp;
+  <a href="https://yuri-infra.github.io/#serving"><strong>⚡ Live Simulator ↗</strong></a> &nbsp;·&nbsp;
   <a href="#system-architecture"><strong>Architecture</strong></a> &nbsp;·&nbsp;
-  <a href="benchmarks/local_serving_benchmark_report.md"><strong>Benchmark Report</strong></a> &nbsp;·&nbsp;
-  <a href="tests/test_serving_all.py"><strong>Test Suite (8/8)</strong></a> &nbsp;·&nbsp;
-  <a href="llm_serving/paged_attention.py"><strong>PagedAttention Kernel</strong></a> &nbsp;·&nbsp;
-  <a href="https://github.com/yuri-infra"><strong>← yuri-infra Profile</strong></a>
+  <a href="benchmarks/local_serving_benchmark_report.md"><strong>Benchmarks</strong></a> &nbsp;·&nbsp;
+  <a href="tests/test_serving_all.py"><strong>Tests (8/8)</strong></a> &nbsp;·&nbsp;
+  <a href="llm_serving/paged_attention.py"><strong>PagedAttn</strong></a> &nbsp;·&nbsp;
+  <a href="https://github.com/yuri-infra"><strong>← Profile</strong></a>
 </p>
 
 <p align="center">
@@ -26,9 +26,9 @@
 ## System Architecture
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/yuri-infra/qwen-paged-serving/main/assets/arch-dark.svg?v=2">
-  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/yuri-infra/qwen-paged-serving/main/assets/arch-light.svg?v=2">
-  <img alt="Async SSE Gateway, Radix-Tree Scheduler, and Triton PagedAttention Serving Engine Architecture" src="https://raw.githubusercontent.com/yuri-infra/qwen-paged-serving/main/assets/arch-light.svg?v=2" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/yuri-infra/qwen-paged-serving/main/assets/arch-dark.svg?v=3">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/yuri-infra/qwen-paged-serving/main/assets/arch-light.svg?v=3">
+  <img alt="Async SSE Gateway, Radix-Tree Scheduler, and Triton PagedAttention Serving Engine Architecture" src="https://raw.githubusercontent.com/yuri-infra/qwen-paged-serving/main/assets/arch-light.svg?v=3" width="100%">
 </picture>
 
 ---
@@ -58,13 +58,14 @@ qwen-paged-serving/
 ## 2. 运行与验证命令
 
 ```bash
+# 可选：将 fused-cuda-triton-inductor 克隆为同级目录（或设置 FUSED_OPS_ROOT）以自动启用 .cu RMSNorm + Triton SwiGLU 跨仓库融合
 export PATH="/usr/local/cuda-12.6/bin:$PATH"
 cd qwen-paged-serving
 
-# 1. 运行全部 8 大项底层机制、红方边界回归、真实 Qwen2.5 20/20 全序列对齐与 AST 审计单测
+# 1. 运行全部 8 大项底层机制、边界回归、真实 Qwen2.5 20/20 全序列对齐与 AST 审计单测
 python3 tests/test_serving_all.py
 
-# 2. 运行 ABA 交替中位数压测与跨项目融合消融实验，生成 local_serving_benchmark_report.md
+# 2. 运行 ABA 交替中位数压测与跨仓库融合消融实验，生成 local_serving_benchmark_report.md
 python3 benchmarks/bench_serving_e2e.py
 ```
 

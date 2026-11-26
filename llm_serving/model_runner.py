@@ -1,6 +1,6 @@
 """
 真实 GPU 非连续物理块寻址 Ragged 模型执行器
-(Triton PagedAttention + Ragged RoPE + 项目三原生 `.cu` FusedAddRMSNorm/SwiGLU 联动 + Top-K/Top-P 采样 + 细粒度 GIL 让出)
+(Triton PagedAttention + Ragged RoPE + `fused-cuda-triton-inductor` 原生 `.cu` FusedAddRMSNorm/SwiGLU 联动 + Top-K/Top-P 采样 + 细粒度 GIL 让出)
 """
 
 from dataclasses import dataclass
@@ -28,11 +28,17 @@ from .paged_attention import (
     triton_paged_chunked_prefill_attention,
 )
 
-# 自动挂载项目三已通过红方验收的原生 CUDA C++ (.cu) RMSNorm 扩展与 Triton SwiGLU 算子（跨项目协同加速）
-_P3_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "project_3_triton_compiler"))
+# 自动挂载 fused-cuda-triton-inductor 的原生 CUDA C++ (.cu) RMSNorm 扩展与 Triton SwiGLU 算子（跨仓库协同加速）
+_SIBLING_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+_FUSED_OPS_CANDIDATES = [
+    os.environ.get("FUSED_OPS_ROOT", ""),
+    os.path.join(_SIBLING_DIR, "fused-cuda-triton-inductor"),
+    os.path.join(_SIBLING_DIR, "project_3_triton_compiler"),
+]
+_P3_ROOT = next((os.path.abspath(p) for p in _FUSED_OPS_CANDIDATES if p and os.path.isdir(p)), "")
 _HAS_P3_FUSED_OPS = False
 try:
-    if os.path.isdir(_P3_ROOT) and _P3_ROOT not in sys.path:
+    if _P3_ROOT and _P3_ROOT not in sys.path:
         sys.path.insert(0, _P3_ROOT)
     from ai_infra_fused_ops import (  # type: ignore[import-not-found]
         cuda_fused_rmsnorm_residual as _p3_cuda_fused_add_rmsnorm,
@@ -340,7 +346,7 @@ class SequenceSliceMeta:
 
 class PagedTransformerRunner:
     """
-    基于真实 Triton PagedAttention 核函数 + 项目三原生 CUDA C++ `.cu` FusedAddRMSNorm / Triton SwiGLU 的执行引擎
+    基于真实 Triton PagedAttention 核函数 + fused-cuda-triton-inductor 原生 CUDA C++ `.cu` FusedAddRMSNorm / Triton SwiGLU 的执行引擎
     （逐层细粒度释放 GIL，确保后台引擎线程在高负载下绝不抢占前端 `asyncio` 事件循环）
     """
 

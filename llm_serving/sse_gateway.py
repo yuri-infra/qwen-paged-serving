@@ -103,7 +103,7 @@ class AsyncSSEServingGateway:
     def _warmup_kernels_once(self) -> None:
         """
         在网关对外暴露端口前一次性预热全部运行期热路径（零状态污染：全额还原空闲块、引用计数与计数器）：
-        1. 小/中/大 M (`4, 33, 512, 768`) 纯 Prefill 路径（预热 cuBLAS 大矩阵启发式选择与项目三 `.cu`/Triton 核函数）；
+        1. 小/中/大 M (`4, 33, 512, 768`) 纯 Prefill 路径（预热 cuBLAS 大矩阵启发式选择与 `fused-cuda-triton-inductor` `.cu`/Triton 核函数）；
         2. `q_len=1` 纯 Decode 快路径；
         3. `Prefill + Decode` 同批混合步路径（预热 `index_select` / `index_copy_` 分支）；
         4. Split-KV `NUM_SPLITS={1,2,4,8}` 全分支；

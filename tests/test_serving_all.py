@@ -1,5 +1,5 @@
 """
-项目一（高吞吐 LLM Serving 引擎）严苛验证与红方全量回归测试套件（共 8 大项）
+qwen-paged-serving（高吞吐 LLM Serving 引擎）严苛验证与回归测试套件（共 8 大项）
 
 全链路覆盖（含第一轮 + 第二轮红方全部 P0 / P1 回归断言）：
 1. 真实 Triton PagedAttention 乱序块寻址精度、硬计数器 + 非连续 `transpose` 视图零 NaN 与低估 `max_context_len/max_q_len` 零截断
@@ -7,7 +7,7 @@
 3. 流安全 Pinned-Memory 异步 Swap + LIFO 抢占闭环 + `Swap-In` 扩展失败且 CPU 池满时回退路径零 GPU 块泄漏
 4. 含真实 RoPE 绝对位置偏移的非均匀 Chunked-Prefill (`19+26+19`) 与连续全量 SDPA 的 Logits 对齐测试
 5. 【P0-B + P1】`SamplingParams` (`NaN/Inf/bool` 严拒 + 基线调度器采样对齐)、`prompt_tokens` `[0, vocab_size)` 词表越界拦截与 EOS 停止
-6. 联动项目三原生 `.cu` FusedAddRMSNorm + Triton SwiGLU（含 `use_fused_ops=False` 对称快路径校验）与真实 `Qwen2.5-0.5B` 20/20 全序列对齐
+6. 联动 `fused-cuda-triton-inductor` 原生 `.cu` FusedAddRMSNorm + Triton SwiGLU（含 `use_fused_ops=False` 对称快路径校验）与真实 `Qwen2.5-0.5B` 20/20 全序列对齐
 7. 【P0-A + P0-B】后台引擎线程全热路径预热 + 768-Token 重 Prefill 与高并发 `/health` 探针期间 2ms 心跳最大抖动 `< 5.0 ms` + 中文多字节 BPE 零 `\ufffd` + 畸形 HTTP/JSON (`NaN`/`Infinity`/坏 `Content-Length`/越界词表) `400 Bad Request` + 引擎异常注入故障隔离与卡死客户端有界 `stop()` 零死锁测试
 8. `PagedTransformerRunner` AST 抽象语法树静态审计：确认零 `.flatten()` 连续化拷贝、零 `scaled_dot_product_attention` 替代调用
 """

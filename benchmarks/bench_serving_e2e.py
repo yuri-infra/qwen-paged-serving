@@ -1,11 +1,11 @@
 """
-项目一实机端到端评测套件（真实 `Qwen2.5-0.5B-Instruct` 24层权重 · ABA 交替中位数 · 跨项目融合消融 · 异步心跳探针）
+qwen-paged-serving 实机端到端评测套件（真实 `Qwen2.5-0.5B-Instruct` 24层权重 · ABA 交替中位数 · 跨仓库融合消融 · 异步心跳探针）
 
 严格公平评测原则（杜绝稻草人基线与计时作弊）：
 1. 真实预训练模型：全程加载本地 `Qwen/Qwen2.5-0.5B-Instruct`（24 层，`Hidden=896, 14Q/2KV, Vocab=151936, BF16`）。
 2. 强基线算子对齐：`MonolithicBaselineRunner` 同样使用原生 PyTorch GQA `F.scaled_dot_product_attention(enable_gqa=True)` 与相同 FP32 RoPE。
 3. 零预热偷跑公平口径：
-   - 工况 A 同时汇报：连续强基线 TTFT、Paged 冷启动未命中 TTFT、RadixTree 命中 TTFT（含 Eager Norm/MLP 与联动项目三 `.cu` FusedAddRMSNorm + Triton SwiGLU 双路径消融，5 轮 ABA 交替中位数），并通过 `torch.profiler` 精确统计单步 CUDA Kernel 发射次数以量化 Host 发射开销；
+   - 工况 A 同时汇报：连续强基线 TTFT、Paged 冷启动未命中 TTFT、RadixTree 命中 TTFT（含 Eager Norm/MLP 与联动 `fused-cuda-triton-inductor` `.cu` FusedAddRMSNorm + Triton SwiGLU 双路径消融，5 轮 ABA 交替中位数），并通过 `torch.profiler` 精确统计单步 CUDA Kernel 发射次数以量化 Host 发射开销；
    - 工况 C（同等 `16,384` KV 槽位显存预算吞吐对比）在计时起点 `t=0` 时保持 `RadixTree` 完全为空，首条会话计算耗时完整计入总时间，强制 `ignore_eos=True` 保证生成相同 Token 数。
 4. 系统完备性实证：
    - 测量 `B=16, Context=1024` 下假分页 `.flatten()` 拷贝 vs 真 Triton `PagedAttention` 延迟与瞬态显存开销；
@@ -136,8 +136,8 @@ def bench_ttft_and_p3_fusion_ablation_aba(weights: CausalLMWeights, device: torc
     """
     5 轮 ABA 交替测量：
     - 连续基线 1056-token TTFT
-    - Paged (联动项目三融合算子) 冷启动未命中 TTFT
-    - RadixTree 命中 1024 前缀（仅算 32 tokens）下：纯 Eager Norm/MLP vs 联动项目三 `.cu` FusedAddRMSNorm + Triton SwiGLU 消融对比 + CUDA Kernel 发射数实测
+    - Paged (联动 `fused-cuda-triton-inductor` 融合算子) 冷启动未命中 TTFT
+    - RadixTree 命中 1024 前缀（仅算 32 tokens）下：纯 Eager Norm/MLP vs 联动 `.cu` FusedAddRMSNorm + Triton SwiGLU 消融对比 + CUDA Kernel 发射数实测
     """
     cfg = weights.cfg
     dtype = weights.embed.weight.dtype
@@ -480,7 +480,7 @@ def main():
     theo_bw_floor_ms = (r_ttft["model_weight_gb"] / 312.6) * 1000.0
 
     lines = [
-        "# 项目一实机性能验证报告（真实 `Qwen2.5-0.5B-Instruct` 权重 · 跨项目融合消融 · ABA 交替中位数）",
+        "# `qwen-paged-serving` 实机性能验证报告（真实 `Qwen2.5-0.5B-Instruct` 权重 · 跨仓库融合消融 · ABA 交替中位数）",
         "",
         f"- **实测时间**：{time.strftime('%Y-%m-%d %H:%M:%S')}",
         f"- **实测硬件**：`{props.name}`（`{props.multi_processor_count}` SMs，显存 `{props.total_memory / (1024**3):.2f} GB`，256MB 持续 D2D 物理带宽上限 `~312.6 GB/s`）",
@@ -499,7 +499,7 @@ def main():
         "",
         "---",
         "",
-        "## 2. 端到端服务指标总表（强基线连续 SDPA vs Paged + Radix-Cache + 项目三融合算子，ABA 中位数）",
+        "## 2. 端到端服务指标总表（强基线连续 SDPA vs Paged + Radix-Cache + `fused-cuda-triton-inductor` 融合算子，ABA 中位数）",
         "",
         "| 评测工况与指标 | 连续预分配强基线 (原生 SDPA) | **本引擎实测表现** | **客观对比说明** |",
         "| :--- | :---: | :---: | :--- |",
@@ -512,7 +512,7 @@ def main():
             f"**{r_ttft['hit_eager_ttft_ms']:.2f} ms** | 仅算新增 32 tokens（单步 `{r_ttft['eager_cuda_kernels']}` 次 CUDA Kernel 发射） |"
         ),
         (
-            f"| **1056-Token 首字延迟 TTFT（命中 1024 前缀 · 联动项目三 `.cu` RMSNorm + SwiGLU）** | {r_ttft['base_ttft_ms']:.2f} ms | "
+            f"| **1056-Token 首字延迟 TTFT（命中 1024 前缀 · 联动 `.cu` RMSNorm + SwiGLU）** | {r_ttft['base_ttft_ms']:.2f} ms | "
             f"**{r_ttft['hit_ttft_ms']:.2f} ms** | **总降幅 {r_ttft['reduction_pct']:.1f}% ({r_ttft['speedup']:.2f}x)**，较纯 Eager 进一步降低 **{r_ttft['fusion_gain_pct']:.1f}%** |"
         ),
         (
@@ -539,7 +539,7 @@ def main():
         f"1. **纯物理显存带宽下界估算**：`Qwen2.5-0.5B-Instruct` 全模型 BF16 参数约 `{r_ttft['model_weight_gb']:.2f} GB`，按本机 RTX 5060 实测持续 D2D 物理带宽上限 `312.6 GB/s` 折算，单次读取全部权重的纯 DRAM 传输下界约为 **`{theo_bw_floor_ms:.2f} ms`**。",
         f"2. **Host 内核发射税（Launch Overhead）定量拆解**：在 `M=32` 的小 Batch 尾块重算场景下，单算子 GPU 实际执行耗时仅十余微秒，瓶颈转移至 WSL2 CPU 端 Python/ATen Dispatcher 与 Triton 发射开销：",
         f"   - 未启用融合算子时（`use_fused_ops=False`），`torch.profiler` 实测单步共发射 **`{r_ttft['eager_cuda_kernels']}`** 个 CUDA Kernels（每层 `_qwen2_rmsnorm` 拆分为 `to(fp32)/pow/mean/rsqrt/mul/to(bf16)/mul` 等零碎逐元素内核 + `chunk/silu/mul`），CPU 发射排队延迟将该步拉长至 **`{r_ttft['hit_eager_ttft_ms']:.2f} ms`**；",
-        f"   - 联动挂载 **项目三** 已验收的原生 CUDA C++ `.cu` `FusedAddRMSNorm`（`uint4` 128-bit 向量化单 Pass 寄存器驻留）与 `Triton SwiGLU` 后，单步 CUDA Kernel 发射数压减至 **`{r_ttft['fused_cuda_kernels']}`** 个（消除 `{r_ttft['eager_cuda_kernels'] - r_ttft['fused_cuda_kernels']}` 次冗余小内核发射与中间激活读写），命中 TTFT 进一步降至 **`{r_ttft['hit_ttft_ms']:.2f} ms`**（提速 **`{r_ttft['fusion_gain_pct']:.1f}%`**）。",
+        f"   - 联动挂载 **`fused-cuda-triton-inductor`** 的原生 CUDA C++ `.cu` `FusedAddRMSNorm`（`uint4` 128-bit 向量化单 Pass 寄存器驻留）与 `Triton SwiGLU` 后，单步 CUDA Kernel 发射数压减至 **`{r_ttft['fused_cuda_kernels']}`** 个（消除 `{r_ttft['eager_cuda_kernels'] - r_ttft['fused_cuda_kernels']}` 次冗余小内核发射与中间激活读写），命中 TTFT 进一步降至 **`{r_ttft['hit_ttft_ms']:.2f} ms`**（提速 **`{r_ttft['fusion_gain_pct']:.1f}%`**）。",
         "   - 剩余耗时与 `~3.0 ms` 纯带宽下界的差距主要来自 24 层未启用 `CUDA Graphs` 捕获的 Python 循环调度及独立 `q/k/v` 小矩阵 GEMM 波次量化；若对固定 Decode Batch 进一步引入 `CUDA Graphs` 固化整图发射，可继续逼近硬件带宽下界。",
         "",
         "---",

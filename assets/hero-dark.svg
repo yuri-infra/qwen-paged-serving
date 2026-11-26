@@ -25,8 +25,8 @@
       <circle cx="0" cy="0" r="0.9" fill="#263244" fill-opacity="0.45"/>
     </pattern>
     <radialGradient id="rad-dark-cyan" cx="82%" cy="32%" r="48%">
-      <stop offset="0%" stop-color="#22d3ee" stop-opacity="0.18"/>
-      <stop offset="100%" stop-color="#22d3ee" stop-opacity="0"/>
+      <stop offset="0%" stop-color="#00e5ff" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#00e5ff" stop-opacity="0"/>
     </radialGradient>
     <filter id="glow-dark-cyan" x="-30%" y="-30%" width="160%" height="160%">
       <feGaussianBlur stdDeviation="2.0" result="blur"/>
@@ -40,46 +40,46 @@
 
   <!-- Base Architectural Card -->
   <g clip-path="url(#clip-card-dark-cyan)">
-    <rect x="1" y="1" width="848" height="188" fill="#0f1520"/>
+    <rect x="1" y="1" width="848" height="188" fill="#0a101d"/>
     <rect x="1" y="1" width="848" height="188" fill="url(#grid24-dark-cyan)"/>
     <rect x="1" y="1" width="848" height="188" fill="url(#rad-dark-cyan)"/>
     <!-- Left Domain Accent Spine -->
-    <rect x="1" y="1" width="4.5" height="188" fill="#22d3ee"/>
+    <rect x="1" y="1" width="4.5" height="188" fill="#00e5ff"/>
   </g>
   <rect x="1" y="1" width="848" height="188" rx="10" fill="none" stroke="#263244" stroke-width="1"/>
-  <g fill="none" stroke="#22d3ee" stroke-width="1.5" stroke-opacity="0.58" stroke-linecap="square"><path d="M 12.0 19.0 L 12.0 10.0 L 21.0 10.0"/><path d="M 829.0 10.0 L 838.0 10.0 L 838.0 19.0"/><path d="M 12.0 171.0 L 12.0 180.0 L 21.0 180.0"/><path d="M 829.0 180.0 L 838.0 180.0 L 838.0 171.0"/></g>
-  <circle cx="32" cy="29" r="3.5" fill="#22d3ee" class="pulse" filter="url(#glow-dark-cyan)"/>
-  <text x="42" y="32.5" class="mono" font-size="10" font-weight="700" fill="#22d3ee" letter-spacing="1.1">YURI-INFRA // GPU SYSTEMS LAB · 02</text>
+  <g fill="none" stroke="#00e5ff" stroke-width="1.5" stroke-opacity="0.58" stroke-linecap="square"><path d="M 12.0 19.0 L 12.0 10.0 L 21.0 10.0"/><path d="M 829.0 10.0 L 838.0 10.0 L 838.0 19.0"/><path d="M 12.0 171.0 L 12.0 180.0 L 21.0 180.0"/><path d="M 829.0 180.0 L 838.0 180.0 L 838.0 171.0"/></g>
+  <circle cx="32" cy="29" r="3.5" fill="#00e5ff" class="pulse" filter="url(#glow-dark-cyan)"/>
+  <text x="42" y="32.5" class="mono" font-size="10" font-weight="700" fill="#00e5ff" letter-spacing="1.1">YURI-INFRA // GPU SYSTEMS LAB · 02</text>
   <text x="28" y="64" class="sans" font-size="25" font-weight="800" fill="#f0f6fc" letter-spacing="-0.4">qwen-paged-serving</text>
   <text x="28" y="87" class="sans" font-size="12.5" font-weight="500" fill="#c9d1d9">Triton PagedAttention · 堆索引 Radix-Tree · 抢占式 LLM 推理服务引擎</text>
   <text x="28" y="108" class="mono" font-size="9.8" fill="#8b949e">Qwen2.5-0.5B-Instruct (24L GQA 14Q/2KV) · RTX 5060 8GB · ABA-5 Median</text>
   <line x1="28" y1="118" x2="536" y2="118" stroke="#1e2a3a" stroke-width="1"/>
-  <rect x="554" y="18" width="272" height="98" rx="7" fill="#161b22" stroke="#263244" stroke-width="1"/>
-  <g fill="none" stroke="#22d3ee" stroke-width="1.5" stroke-opacity="0.52" stroke-linecap="square"><path d="M 559.0 27.5 L 559.0 22.0 L 564.5 22.0"/><path d="M 815.5 22.0 L 821.0 22.0 L 821.0 27.5"/><path d="M 559.0 106.5 L 559.0 112.0 L 564.5 112.0"/><path d="M 815.5 112.0 L 821.0 112.0 L 821.0 106.5"/></g>
-  <text x="568" y="34.5" class="mono" font-size="8.2" font-weight="700" fill="#22d3ee" letter-spacing="0.7">RADIX-TREE → PAGED KV</text>
+  <rect x="554" y="18" width="272" height="98" rx="7" fill="#050912" stroke="#263244" stroke-width="1"/>
+  <g fill="none" stroke="#00e5ff" stroke-width="1.5" stroke-opacity="0.52" stroke-linecap="square"><path d="M 559.0 27.5 L 559.0 22.0 L 564.5 22.0"/><path d="M 815.5 22.0 L 821.0 22.0 L 821.0 27.5"/><path d="M 559.0 106.5 L 559.0 112.0 L 564.5 112.0"/><path d="M 815.5 112.0 L 821.0 112.0 L 821.0 106.5"/></g>
+  <text x="568" y="34.5" class="mono" font-size="8.2" font-weight="700" fill="#00e5ff" letter-spacing="0.7">RADIX-TREE → PAGED KV</text>
   <text x="813" y="34.5" class="mono" font-size="7.8" fill="#8b949e" text-anchor="end">16-TOK</text>
-  <path d="M 580 71 L 616 55 L 656 48 L 710 48" fill="none" stroke="#22d3ee" stroke-opacity="0.42" stroke-width="1.5"/>
-  <path d="M 580 71 L 616 55 L 656 71 L 710 68" fill="none" stroke="#22d3ee" stroke-opacity="0.42" stroke-width="1.5"/>
+  <path d="M 580 71 L 616 55 L 656 48 L 710 48" fill="none" stroke="#00e5ff" stroke-opacity="0.42" stroke-width="1.5"/>
+  <path d="M 580 71 L 616 55 L 656 71 L 710 68" fill="none" stroke="#00e5ff" stroke-opacity="0.42" stroke-width="1.5"/>
   <path d="M 580 71 L 620 93 L 664 96" fill="none" stroke="#8b949e" stroke-opacity="0.45" stroke-width="1.2" stroke-dasharray="3 2.5"/>
   <path d="M 580 71 L 616 55 L 656 48 L 710 48" class="pkt flow-f1" stroke="#67e8f9" stroke-width="2.1" filter="url(#glow-dark-cyan)"/>
   <path d="M 580 71 L 616 55 L 656 71 L 710 68" class="pkt flow-f2" stroke="#67e8f9" stroke-width="1.9" filter="url(#glow-dark-cyan)"/>
-  <circle cx="580" cy="71" r="6.5" fill="#072430" stroke="#22d3ee" stroke-width="1.4"/>
-  <text x="580" y="73.5" class="mono" font-size="7.5" font-weight="700" fill="#22d3ee" text-anchor="middle">R</text>
-  <rect x="603" y="47" width="28" height="16" rx="4" fill="#072430" stroke="#22d3ee" stroke-width="1.3"/>
+  <circle cx="580" cy="71" r="6.5" fill="#062230" stroke="#00e5ff" stroke-width="1.4"/>
+  <text x="580" y="73.5" class="mono" font-size="7.5" font-weight="700" fill="#00e5ff" text-anchor="middle">R</text>
+  <rect x="603" y="47" width="28" height="16" rx="4" fill="#062230" stroke="#00e5ff" stroke-width="1.3"/>
   <text x="617" y="58" class="mono" font-size="7.5" font-weight="700" fill="#f0f6fc" text-anchor="middle">1K</text>
-  <circle cx="656" cy="48" r="5" fill="#22d3ee" filter="url(#glow-dark-cyan)"/>
-  <circle cx="656" cy="71" r="5" fill="#22d3ee" filter="url(#glow-dark-cyan)"/>
+  <circle cx="656" cy="48" r="5" fill="#00e5ff" filter="url(#glow-dark-cyan)"/>
+  <circle cx="656" cy="71" r="5" fill="#00e5ff" filter="url(#glow-dark-cyan)"/>
   <circle cx="620" cy="93" r="4" fill="#111824" stroke="#8b949e" stroke-width="1.1"/>
   <text x="668" y="99" class="mono" font-size="7.5" fill="#8b949e">evict</text>
-  <rect x="712" y="41" width="30" height="16" rx="3" fill="#072430" stroke="#22d3ee" stroke-width="1.1"/><text x="727" y="52" class="mono" font-size="8" font-weight="700" fill="#f0f6fc" text-anchor="middle">P0</text>
+  <rect x="712" y="41" width="30" height="16" rx="3" fill="#062230" stroke="#00e5ff" stroke-width="1.1"/><text x="727" y="52" class="mono" font-size="8" font-weight="700" fill="#f0f6fc" text-anchor="middle">P0</text>
   <rect x="747" y="41" width="30" height="16" rx="3" fill="#111824" stroke="#263244" stroke-width="1.1"/><text x="762" y="52" class="mono" font-size="8" font-weight="700" fill="#8b949e" text-anchor="middle">P1</text>
-  <rect x="782" y="41" width="30" height="16" rx="3" fill="#072430" stroke="#22d3ee" stroke-width="1.1"/><text x="797" y="52" class="mono" font-size="8" font-weight="700" fill="#f0f6fc" text-anchor="middle">P4</text>
-  <rect x="712" y="62" width="30" height="16" rx="3" fill="#072430" stroke="#22d3ee" stroke-width="1.1"/><text x="727" y="73" class="mono" font-size="8" font-weight="700" fill="#f0f6fc" text-anchor="middle">P7</text>
+  <rect x="782" y="41" width="30" height="16" rx="3" fill="#062230" stroke="#00e5ff" stroke-width="1.1"/><text x="797" y="52" class="mono" font-size="8" font-weight="700" fill="#f0f6fc" text-anchor="middle">P4</text>
+  <rect x="712" y="62" width="30" height="16" rx="3" fill="#062230" stroke="#00e5ff" stroke-width="1.1"/><text x="727" y="73" class="mono" font-size="8" font-weight="700" fill="#f0f6fc" text-anchor="middle">P7</text>
   <rect x="747" y="62" width="30" height="16" rx="3" fill="#281b05" stroke="#f59e0b" stroke-width="1.1"/><text x="762" y="73" class="mono" font-size="8" font-weight="700" fill="#f59e0b" text-anchor="middle">P2</text>
-  <rect x="782" y="62" width="30" height="16" rx="3" fill="#072430" stroke="#22d3ee" stroke-width="1.1"/><text x="797" y="73" class="mono" font-size="8" font-weight="700" fill="#f0f6fc" text-anchor="middle">P5</text>
+  <rect x="782" y="62" width="30" height="16" rx="3" fill="#062230" stroke="#00e5ff" stroke-width="1.1"/><text x="797" y="73" class="mono" font-size="8" font-weight="700" fill="#f0f6fc" text-anchor="middle">P5</text>
   <path d="M 762 78 L 762 88" stroke="#f59e0b" stroke-width="1.3" stroke-dasharray="2.5 2"/><rect x="712" y="88" width="100" height="18" rx="4" fill="#281b05" stroke="#7a4c0a" stroke-width="1"/><text x="762" y="100" class="mono" font-size="7.8" font-weight="700" fill="#f59e0b" text-anchor="middle">LIFO ↔ CPU PIN</text>
-  <rect x="28.0" y="128.0" width="190.5" height="46" rx="6" fill="#072430" stroke="#0e5872" stroke-width="1"/><rect x="29.0" y="137.0" width="2.8" height="28" rx="1.4" fill="#22d3ee"/><text x="40.0" y="150.0" class="mono" font-size="12.5" font-weight="700" fill="#22d3ee">7.37× tok/s</text><text x="40.0" y="165.5" class="mono" font-size="9.1" fill="#c9d1d9">840 tok/s · 83.8% Radix Hit</text>
-  <rect x="230.5" y="128.0" width="190.5" height="46" rx="6" fill="#072430" stroke="#0e5872" stroke-width="1"/><rect x="231.5" y="137.0" width="2.8" height="28" rx="1.4" fill="#22d3ee"/><text x="242.5" y="150.0" class="mono" font-size="12.5" font-weight="700" fill="#22d3ee">-90.5% ITL P99</text><text x="242.5" y="165.5" class="mono" font-size="9.1" fill="#c9d1d9">289.0 → 27.5 ms Burst</text>
-  <rect x="433.0" y="128.0" width="190.5" height="46" rx="6" fill="#072430" stroke="#0e5872" stroke-width="1"/><rect x="434.0" y="137.0" width="2.8" height="28" rx="1.4" fill="#22d3ee"/><text x="445.0" y="150.0" class="mono" font-size="12.5" font-weight="700" fill="#22d3ee">-50.9% Launches</text><text x="445.0" y="165.5" class="mono" font-size="9.1" fill="#c9d1d9">814 → 400 CUDA Kernels</text>
-  <rect x="635.5" y="128.0" width="190.5" height="46" rx="6" fill="#072430" stroke="#0e5872" stroke-width="1"/><rect x="636.5" y="137.0" width="2.8" height="28" rx="1.4" fill="#22d3ee"/><text x="647.5" y="150.0" class="mono" font-size="12.5" font-weight="700" fill="#22d3ee">0.63% Frag / 1.76×</text><text x="647.5" y="165.5" class="mono" font-size="9.1" fill="#c9d1d9">65.4 μs Split-KV PagedAttn</text>
+  <rect x="28.0" y="128.0" width="190.5" height="46" rx="6" fill="#062230" stroke="#105773" stroke-width="1"/><rect x="29.0" y="137.0" width="2.8" height="28" rx="1.4" fill="#00e5ff"/><text x="40.0" y="150.0" class="mono" font-size="12.5" font-weight="700" fill="#00e5ff">7.37× tok/s</text><text x="40.0" y="165.5" class="mono" font-size="9.1" fill="#c9d1d9">839.9 tok/s · 83.8% Radix Hit</text>
+  <rect x="230.5" y="128.0" width="190.5" height="46" rx="6" fill="#062230" stroke="#105773" stroke-width="1"/><rect x="231.5" y="137.0" width="2.8" height="28" rx="1.4" fill="#00e5ff"/><text x="242.5" y="150.0" class="mono" font-size="12.5" font-weight="700" fill="#00e5ff">-90.5% ITL P99</text><text x="242.5" y="165.5" class="mono" font-size="9.1" fill="#c9d1d9">289.0 → 27.45 ms Burst</text>
+  <rect x="433.0" y="128.0" width="190.5" height="46" rx="6" fill="#062230" stroke="#105773" stroke-width="1"/><rect x="434.0" y="137.0" width="2.8" height="28" rx="1.4" fill="#00e5ff"/><text x="445.0" y="150.0" class="mono" font-size="12.5" font-weight="700" fill="#00e5ff">-50.9% Launches</text><text x="445.0" y="165.5" class="mono" font-size="9.1" fill="#c9d1d9">814 → 400 CUDA Kernels</text>
+  <rect x="635.5" y="128.0" width="190.5" height="46" rx="6" fill="#062230" stroke="#105773" stroke-width="1"/><rect x="636.5" y="137.0" width="2.8" height="28" rx="1.4" fill="#00e5ff"/><text x="647.5" y="150.0" class="mono" font-size="12.5" font-weight="700" fill="#00e5ff">0.63% Frag / 1.76×</text><text x="647.5" y="165.5" class="mono" font-size="9.1" fill="#c9d1d9">65.4 μs Split-KV PagedAttn</text>
 </svg>
