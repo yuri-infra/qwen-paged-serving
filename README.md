@@ -1,7 +1,7 @@
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/yuri-infra/qwen-paged-serving/main/assets/hero-dark.svg?v=3">
-  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/yuri-infra/qwen-paged-serving/main/assets/hero-light.svg?v=3">
-  <img alt="qwen-paged-serving — GPU Systems Lab 02" src="https://raw.githubusercontent.com/yuri-infra/qwen-paged-serving/main/assets/hero-light.svg?v=3" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/yuri-infra/qwen-paged-serving/main/assets/hero-dark.svg?v=4">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/yuri-infra/qwen-paged-serving/main/assets/hero-light.svg?v=4">
+  <img alt="qwen-paged-serving — GPU Systems Lab 02" src="https://raw.githubusercontent.com/yuri-infra/qwen-paged-serving/main/assets/hero-light.svg?v=4" width="100%">
 </picture>
 
 <p align="center">
@@ -26,9 +26,9 @@
 ## System Architecture
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/yuri-infra/qwen-paged-serving/main/assets/arch-dark.svg?v=3">
-  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/yuri-infra/qwen-paged-serving/main/assets/arch-light.svg?v=3">
-  <img alt="Async SSE Gateway, Radix-Tree Scheduler, and Triton PagedAttention Serving Engine Architecture" src="https://raw.githubusercontent.com/yuri-infra/qwen-paged-serving/main/assets/arch-light.svg?v=3" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/yuri-infra/qwen-paged-serving/main/assets/arch-dark.svg?v=4">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/yuri-infra/qwen-paged-serving/main/assets/arch-light.svg?v=4">
+  <img alt="Async SSE Gateway, Radix-Tree Scheduler, and Triton PagedAttention Serving Engine Architecture" src="https://raw.githubusercontent.com/yuri-infra/qwen-paged-serving/main/assets/arch-light.svg?v=4" width="100%">
 </picture>
 
 ---
