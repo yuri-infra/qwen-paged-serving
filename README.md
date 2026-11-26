@@ -5,6 +5,7 @@
 </picture>
 
 <p align="center">
+  <a href="https://yuri-infra.github.io/#serving"><strong>⚡ Live Serving Simulator ↗</strong></a> &nbsp;·&nbsp;
   <a href="#system-architecture"><strong>Architecture</strong></a> &nbsp;·&nbsp;
   <a href="benchmarks/local_serving_benchmark_report.md"><strong>Benchmark Report</strong></a> &nbsp;·&nbsp;
   <a href="tests/test_serving_all.py"><strong>Test Suite (8/8)</strong></a> &nbsp;·&nbsp;
@@ -16,9 +17,9 @@
   <code>Triton PagedAttention</code> &nbsp;<code>Radix-Tree Cache</code> &nbsp;<code>Chunked-Prefill</code> &nbsp;<code>LIFO Pinned Swap</code> &nbsp;<code>asyncio SSE</code> &nbsp;<code>Qwen2.5-0.5B BF16</code>
 </p>
 
-# 项目一：基于真实 Triton PagedAttention、堆索引 Radix-Tree 与抢占式调度的 LLM 推理引擎
+# qwen-paged-serving · 基于真实 Triton PagedAttention、堆索引 Radix-Tree 与抢占式调度的 LLM 推理引擎
 
-本工程以本机真实预训练大模型 **`Qwen/Qwen2.5-0.5B-Instruct`**（`24` 层，GQA `14Q/2KV`，词表 `151,936`，`BF16`）为负载，并跨项目联动挂载 **项目三** 已验收的原生 CUDA C++ (`.cu`) `FusedAddRMSNorm` 与 `Triton SwiGLU` 融合算子，实现从非连续块寻址 Triton 核函数、OS 分页与锁页内存换入换出、`heapq` 边尾局部切分前缀树到后台工作线程解耦 SSE 流式网关的推理闭环。
+本工程以本机真实预训练大模型 **`Qwen/Qwen2.5-0.5B-Instruct`**（`24` 层，GQA `14Q/2KV`，词表 `151,936`，`BF16`）为负载，并跨仓库联动挂载 **[`fused-cuda-triton-inductor`](https://github.com/yuri-infra/fused-cuda-triton-inductor)** 已验收的原生 CUDA C++ (`.cu`) `FusedAddRMSNorm` 与 `Triton SwiGLU` 融合算子，实现从非连续块寻址 Triton 核函数、OS 分页与锁页内存换入换出、`heapq` 边尾局部切分前缀树到后台工作线程解耦 SSE 流式网关的推理闭环。
 
 ---
 
@@ -35,20 +36,20 @@
 ## 1. 目录结构与模块职责
 
 ```text
-project_1_llm_serving/
+qwen-paged-serving/
 ├── README.md
 ├── llm_serving/
 │   ├── __init__.py
 │   ├── paged_attention.py                    # [数据面核函数] 4 个真实 Triton 算子（含非连续步长保护与零截断 Split-KV / Grid-Stride 循环）
 │   ├── block_manager.py                      # [OS 虚拟内存] 非连续 GPU 物理页池、引用计数、写时复制(CoW)、跨流同步安全的 CPU Pinned Memory Swap
 │   ├── radix_cache.py                        # [数据结构] 16-Token 块元组键控压缩前缀树、heapq O(log N) 边尾按需局部切分驱逐与 CoW 同步锁降级
-│   ├── model_runner.py                       # [模型执行器] 零 .flatten() Ragged 执行器 + 联动项目三 .cu RMSNorm/Triton SwiGLU + Top-K/Top-P 采样 + UTF-8 安全增量解码
+│   ├── model_runner.py                       # [模型执行器] 零 .flatten() Ragged 执行器 + 联动 .cu RMSNorm/Triton SwiGLU + Top-K/Top-P 采样 + UTF-8 安全增量解码
 │   ├── scheduler.py                          # [抢占调度器] 统一 kv_computed_tokens 状态机、CoW 锁降级防死锁、LIFO Swap-Out/Swap-In 与零泄漏回退闭环
 │   └── sse_gateway.py                        # [异步流式层] asyncio(epoll) 网络层 + 独立后台 GPU 工作线程 + call_soon_threadsafe 投递 + 断连即时 KV 回收
 ├── tests/
 │   └── test_serving_all.py                   # 8 大项严苛单测与红方回归套件（全覆盖 CoW 僵尸锁、Swap 回退、2ms 心跳抖动、多字节 BPE 解码与非连续视图）
 └── benchmarks/
-    ├── bench_serving_e2e.py                  # ABA 多轮交替中位数压测脚本（含项目三融合算子消融、torch.profiler 事件计数、空树冷启动与异步心跳探针）
+    ├── bench_serving_e2e.py                  # ABA 多轮交替中位数压测脚本（含融合算子消融、torch.profiler 事件计数、空树冷启动与异步心跳探针）
     └── local_serving_benchmark_report.md     # 本机实测生成的性能对比、微架构剖析与核函数计数报告
 ```
 
@@ -88,6 +89,6 @@ python3 benchmarks/bench_serving_e2e.py
 ## 4. 实测指标摘要（真实 `Qwen2.5-0.5B-Instruct` 24层 BF16 · 对称消融 ABA 中位数）
 
 完整数据与微架构剖析见 [local_serving_benchmark_report.md](benchmarks/local_serving_benchmark_report.md)：
-- **1056-Token TTFT 与对称跨项目融合消融**：连续 SDPA 强基线为 `54.62 ms`；本引擎冷启动（0% 命中）为 **`45.09 ms`**（`1.21x`）；命中 `1024` 共享前缀（仅算 32 tokens）时，共享相同注意力快路径的纯 Eager Norm/MLP 为 `19.85 ms`（单步 `814` 个 CUDA 事件），联动挂载 **项目三** 原生 `.cu` `FusedAddRMSNorm` + `Triton SwiGLU` 后压减至 `400` 个事件（消除 `414` 次冗余小内核发射），命中 TTFT 进一步降至 **`15.28 ms`**（较基线降低 **`72.0%` / `3.57x`**，较对称纯 Eager 提速 **`23.0%`**）。
+- **1056-Token TTFT 与对称跨仓库融合消融**：连续 SDPA 强基线为 `54.62 ms`；本引擎冷启动（0% 命中）为 **`45.09 ms`**（`1.21x`）；命中 `1024` 共享前缀（仅算 32 tokens）时，共享相同注意力快路径的纯 Eager Norm/MLP 为 `19.85 ms`（单步 `814` 个 CUDA 事件），联动挂载 **[`fused-cuda-triton-inductor`](https://github.com/yuri-infra/fused-cuda-triton-inductor)** 原生 `.cu` `FusedAddRMSNorm` + `Triton SwiGLU` 后压减至 `400` 个事件（消除 `414` 次冗余小内核发射），命中 TTFT 进一步降至 **`15.28 ms`**（较基线降低 **`72.0%` / `3.57x`**，较对称纯 Eager 提速 **`23.0%`**）。
 - **突发长文本冲击下流式尾延迟**：12 路活跃 Decode 遭遇 `4 × 768` 长文本突发注入时，Chunked-Prefill（预算 `96`）将 `ITL P99` 从原子预填充基线的 `289.03 ms` 降至 **`27.45 ms`**（降低 **`90.5%`**，`10.53x`）。
 - **同等 `16,384` KV 槽位预算 · `t=0` 空树冷启动 24 路多轮吞吐**：从连续预分配基线的 `114.0 tokens/s` 提升至 **`839.9 tokens/s`**（**`7.37x`**，内部碎片率从 `35.99%` 降至 **`0.63%`**）。
