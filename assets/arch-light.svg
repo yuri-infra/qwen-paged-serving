@@ -16,6 +16,8 @@
       @keyframes flowRing { from { stroke-dashoffset: 420; } to { stroke-dashoffset: 0; } }
       @keyframes pulseDot { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
       
+
+      @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
     </style>
     <clipPath id="clip-card-light-cyan">
       <rect x="1" y="1" width="848" height="344" rx="10"/>
@@ -35,7 +37,7 @@
         <feMergeNode in="SourceGraphic"/>
       </feMerge>
     </filter>
-    <marker id="arr-cy" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#0284c7"/></marker><marker id="arr-em" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#059669"/></marker><marker id="arr-am" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#d97706"/></marker>
+    <marker id="arr-cy" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#0284c7"/></marker><marker id="arr-em" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#047857"/></marker><marker id="arr-am" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#d97706"/></marker>
   </defs>
 
   <!-- Base Architectural Card -->
@@ -46,7 +48,7 @@
     <!-- Left Domain Accent Spine -->
     <rect x="1" y="1" width="4.5" height="344" fill="#0284c7"/>
   </g>
-  <rect x="1" y="1" width="848" height="344" rx="10" fill="none" stroke="#94a3b8" stroke-width="1.2"/>
+  <rect x="1" y="1" width="848" height="344" rx="10" fill="none" stroke="#cbd5e1" stroke-width="1.4"/>
   <g fill="none" stroke="#0284c7" stroke-width="1.5" stroke-opacity="0.58" stroke-linecap="square"><path d="M 12.0 19.0 L 12.0 10.0 L 21.0 10.0"/><path d="M 829.0 10.0 L 838.0 10.0 L 838.0 19.0"/><path d="M 12.0 327.0 L 12.0 336.0 L 21.0 336.0"/><path d="M 829.0 336.0 L 838.0 336.0 L 838.0 327.0"/></g>
   <text x="24" y="30" class="mono" font-size="10.2" font-weight="700" fill="#0284c7" letter-spacing="0.9">SYSTEM ARCHITECTURE // ASYNC SSE GATEWAY · RADIX-TREE SCHEDULER · TRITON PAGED ENGINE</text>
   <text x="826" y="30" class="mono" font-size="9" fill="#475569" text-anchor="end">QWEN2.5-0.5B (24L · 14Q/2KV)</text>
@@ -110,11 +112,11 @@
   <text x="598.0" y="187.5" class="mono" font-size="8.35" fill="#334155">GQA 7:1 → BLOCK_G=16 TC tl.dot</text>
   <text x="598.0" y="200.5" class="mono" font-size="8.35" fill="#475569">Zero-Trunc Split-KV · Grid-Stride</text>
   <rect x="596.0" y="212.0" width="210.0" height="16.5" rx="3.5" fill="#ffffff" stroke="#bae6fd" stroke-width="0.9"/><text x="701.0" y="223.5" class="mono" font-size="8.4" font-weight="700" fill="#0284c7" text-anchor="middle">65.4 μs (1.76×) · 0.22 MB</text>
-  <path d="M 701 235 L 701 247" fill="none" stroke="#059669" stroke-width="1.5" stroke-opacity="0.38" marker-end="url(#arr-em)"/><path d="M 701 235 L 701 247" class="pkt flow-f2" stroke="#047857" stroke-width="2.1"/>
-  <rect x="588.0" y="249.0" width="226.0" height="71.0" rx="6" fill="#ecfdf5" stroke="#059669" stroke-width="1.15"/>
-  <text x="598.0" y="267.0" class="sans" font-size="10.8" font-weight="700" fill="#059669">Cross-Project Fusion (Repo 01)</text>
+  <path d="M 701 235 L 701 247" fill="none" stroke="#047857" stroke-width="1.5" stroke-opacity="0.38" marker-end="url(#arr-em)"/><path d="M 701 235 L 701 247" class="pkt flow-f2" stroke="#047857" stroke-width="2.1"/>
+  <rect x="588.0" y="249.0" width="226.0" height="71.0" rx="6" fill="#ecfdf5" stroke="#047857" stroke-width="1.15"/>
+  <text x="598.0" y="267.0" class="sans" font-size="10.8" font-weight="700" fill="#047857">Cross-Project Fusion (Repo 01)</text>
   <text x="598.0" y="281.5" class="mono" font-size="8.35" fill="#334155">.cu FusedAddRMSNorm + SwiGLU</text>
-  <rect x="596.0" y="297.0" width="210.0" height="16.5" rx="3.5" fill="#ffffff" stroke="#a7f3d0" stroke-width="0.9"/><text x="701.0" y="308.5" class="mono" font-size="8.4" font-weight="700" fill="#059669" text-anchor="middle">814→400 (-50.9%) · 15.28 ms</text>
+  <rect x="596.0" y="297.0" width="210.0" height="16.5" rx="3.5" fill="#ffffff" stroke="#a7f3d0" stroke-width="0.9"/><text x="701.0" y="308.5" class="mono" font-size="8.4" font-weight="700" fill="#047857" text-anchor="middle">814→400 (-50.9%) · 15.28 ms</text>
   <path d="M 180 108 L 214 108" fill="none" stroke="#0284c7" stroke-width="1.5" stroke-opacity="0.38" marker-end="url(#arr-cy)"/><path d="M 180 108 L 214 108" class="pkt flow-f1" stroke="#0369a1" stroke-width="2.1"/>
   <text x="197" y="101" class="mono" font-size="7.4" fill="#475569" text-anchor="middle">req</text>
   <path d="M 214 134 L 180 134" fill="none" stroke="#0284c7" stroke-width="1.5" stroke-opacity="0.38" marker-end="url(#arr-cy)"/><path d="M 214 134 L 180 134" class="pkt flow-r1" stroke="#0369a1" stroke-width="2.1"/>
