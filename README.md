@@ -1,6 +1,34 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/yuri-infra/qwen-paged-serving/main/assets/hero-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/yuri-infra/qwen-paged-serving/main/assets/hero-light.svg">
+  <img alt="qwen-paged-serving — GPU Systems Lab 02" src="https://raw.githubusercontent.com/yuri-infra/qwen-paged-serving/main/assets/hero-light.svg" width="100%">
+</picture>
+
+<p align="center">
+  <a href="#system-architecture"><strong>Architecture</strong></a> &nbsp;·&nbsp;
+  <a href="benchmarks/local_serving_benchmark_report.md"><strong>Benchmark Report</strong></a> &nbsp;·&nbsp;
+  <a href="tests/test_serving_all.py"><strong>Test Suite (8/8)</strong></a> &nbsp;·&nbsp;
+  <a href="llm_serving/paged_attention.py"><strong>PagedAttention Kernel</strong></a> &nbsp;·&nbsp;
+  <a href="https://github.com/yuri-infra"><strong>← yuri-infra Profile</strong></a>
+</p>
+
+<p align="center">
+  <code>Triton PagedAttention</code> &nbsp;<code>Radix-Tree Cache</code> &nbsp;<code>Chunked-Prefill</code> &nbsp;<code>LIFO Pinned Swap</code> &nbsp;<code>asyncio SSE</code> &nbsp;<code>Qwen2.5-0.5B BF16</code>
+</p>
+
 # 项目一：基于真实 Triton PagedAttention、堆索引 Radix-Tree 与抢占式调度的 LLM 推理引擎
 
 本工程以本机真实预训练大模型 **`Qwen/Qwen2.5-0.5B-Instruct`**（`24` 层，GQA `14Q/2KV`，词表 `151,936`，`BF16`）为负载，并跨项目联动挂载 **项目三** 已验收的原生 CUDA C++ (`.cu`) `FusedAddRMSNorm` 与 `Triton SwiGLU` 融合算子，实现从非连续块寻址 Triton 核函数、OS 分页与锁页内存换入换出、`heapq` 边尾局部切分前缀树到后台工作线程解耦 SSE 流式网关的推理闭环。
+
+---
+
+## System Architecture
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/yuri-infra/qwen-paged-serving/main/assets/arch-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/yuri-infra/qwen-paged-serving/main/assets/arch-light.svg">
+  <img alt="Async SSE Gateway, Radix-Tree Scheduler, and Triton PagedAttention Serving Engine Architecture" src="https://raw.githubusercontent.com/yuri-infra/qwen-paged-serving/main/assets/arch-light.svg" width="100%">
+</picture>
 
 ---
 
