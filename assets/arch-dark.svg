@@ -57,7 +57,7 @@
   <text x="44.0" y="98.0" class="sans" font-size="10.8" font-weight="700" fill="#22d3ee">Async SSE Gateway</text>
   <text x="44.0" y="112.5" class="mono" font-size="8.35" fill="#c9d1d9">asyncio (epoll) loop</text>
   <text x="44.0" y="125.5" class="mono" font-size="8.35" fill="#8b949e">Pre-Warmed Hot Paths</text>
-  <rect x="42.0" y="135.0" width="120.0" height="16.5" rx="3.5" fill="#072430" stroke="#0e5872" stroke-width="0.9"/><text x="102.0" y="146.5" class="mono" font-size="8.4" font-weight="700" fill="#22d3ee" text-anchor="middle">2.45 ms P99 Jitter</text>
+  <rect x="42.0" y="135.0" width="120.0" height="16.5" rx="3.5" fill="#072430" stroke="#0e5872" stroke-width="0.9"/><text x="102.0" y="146.5" class="mono" font-size="8.4" font-weight="700" fill="#22d3ee" text-anchor="middle">2.45 ms Max Jitter</text>
   <rect x="34.0" y="174.0" width="136.0" height="68.0" rx="6" fill="#111824" stroke="#263244" stroke-width="1.15"/>
   <text x="44.0" y="192.0" class="sans" font-size="10.8" font-weight="700" fill="#f0f6fc">API &amp; Fault Guards</text>
   <text x="44.0" y="206.5" class="mono" font-size="8.35" fill="#c9d1d9">400 NaN · 409 Dup ID</text>

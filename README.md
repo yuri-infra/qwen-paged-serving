@@ -25,9 +25,9 @@
 ## System Architecture
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/yuri-infra/qwen-paged-serving/main/assets/arch-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/yuri-infra/qwen-paged-serving/main/assets/arch-light.svg">
-  <img alt="Async SSE Gateway, Radix-Tree Scheduler, and Triton PagedAttention Serving Engine Architecture" src="https://raw.githubusercontent.com/yuri-infra/qwen-paged-serving/main/assets/arch-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/yuri-infra/qwen-paged-serving/main/assets/arch-dark.svg?v=2">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/yuri-infra/qwen-paged-serving/main/assets/arch-light.svg?v=2">
+  <img alt="Async SSE Gateway, Radix-Tree Scheduler, and Triton PagedAttention Serving Engine Architecture" src="https://raw.githubusercontent.com/yuri-infra/qwen-paged-serving/main/assets/arch-light.svg?v=2" width="100%">
 </picture>
 
 ---
