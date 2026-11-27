@@ -13,7 +13,7 @@
 """
 
 import collections
-from typing import Deque, Dict, List, Optional
+
 import torch
 
 
@@ -29,9 +29,15 @@ class PagedBlockManager:
         head_dim: int = 64,
         num_cpu_swap_blocks: int = 128,
         dtype: torch.dtype = torch.float16,
-        device: torch.device = torch.device("cuda:0"),
+        device: torch.device | None = None,
     ):
-        assert num_gpu_blocks > 0 and block_size > 0 and (block_size & (block_size - 1)) == 0
+        if device is None:
+            device = torch.device("cuda:0")
+        assert (
+            num_gpu_blocks > 0
+            and block_size > 0
+            and (block_size & (block_size - 1)) == 0
+        )
         self.num_gpu_blocks = num_gpu_blocks
         self.block_size = block_size
         self.num_layers = num_layers
@@ -52,16 +58,29 @@ class PagedBlockManager:
         # CPU 锁页内存 (Pinned Memory) 换出缓冲池 + 独立 DMA Stream
         use_pin = device.type == "cuda" and num_cpu_swap_blocks > 0
         self.cpu_swap_pool = torch.empty(
-            (num_layers, 2, max(1, num_cpu_swap_blocks), block_size, num_kv_heads, head_dim),
+            (
+                num_layers,
+                2,
+                max(1, num_cpu_swap_blocks),
+                block_size,
+                num_kv_heads,
+                head_dim,
+            ),
             dtype=dtype,
             device="cpu",
             pin_memory=use_pin,
         )
-        self.free_cpu_blocks: Deque[int] = collections.deque(range(num_cpu_swap_blocks))
-        self.swap_stream = torch.cuda.Stream(device=device) if device.type == "cuda" else None
+        self.free_cpu_blocks: collections.deque[int] = collections.deque(
+            range(num_cpu_swap_blocks)
+        )
+        self.swap_stream = (
+            torch.cuda.Stream(device=device) if device.type == "cuda" else None
+        )
 
-        self.free_blocks: Deque[int] = collections.deque(range(num_gpu_blocks))
-        self.block_ref_counts: Dict[int, int] = {}
+        self.free_blocks: collections.deque[int] = collections.deque(
+            range(num_gpu_blocks)
+        )
+        self.block_ref_counts: dict[int, int] = {}
 
         # 可观测统计计数器（供单测与压测硬断言核验）
         self.cow_copy_count: int = 0
@@ -84,7 +103,7 @@ class PagedBlockManager:
     def free_ratio(self) -> float:
         return len(self.free_blocks) / max(1, self.num_gpu_blocks)
 
-    def allocate_block(self) -> Optional[int]:
+    def allocate_block(self) -> int | None:
         """O(1) 弹出一个空闲物理页帧，初始引用计数设为 1"""
         if not self.free_blocks:
             return None
@@ -94,9 +113,9 @@ class PagedBlockManager:
 
     def add_ref(self, block_id: int) -> None:
         """共享物理块时递增引用计数"""
-        assert block_id in self.block_ref_counts and self.block_ref_counts[block_id] > 0, (
-            f"试图对未分配或已释放的物理块 {block_id} 增加引用计数"
-        )
+        assert (
+            block_id in self.block_ref_counts and self.block_ref_counts[block_id] > 0
+        ), f"试图对未分配或已释放的物理块 {block_id} 增加引用计数"
         self.block_ref_counts[block_id] += 1
 
     def free_block(self, block_id: int) -> None:
@@ -107,17 +126,17 @@ class PagedBlockManager:
             del self.block_ref_counts[block_id]
             self.free_blocks.append(block_id)
 
-    def release_blocks(self, block_ids: List[int]) -> None:
+    def release_blocks(self, block_ids: list[int]) -> None:
         """批量释放一组 GPU 物理块引用"""
         for bid in block_ids:
             self.free_block(bid)
 
-    def release_cpu_swap_blocks(self, cpu_block_ids: List[int]) -> None:
+    def release_cpu_swap_blocks(self, cpu_block_ids: list[int]) -> None:
         """异常取消（Abort）已换出请求时直接回收其占用的 CPU Pinned 块"""
         for c_bid in cpu_block_ids:
             self.free_cpu_blocks.append(c_bid)
 
-    def ensure_writable_tail_block(self, block_table: List[int]) -> bool:
+    def ensure_writable_tail_block(self, block_table: list[int]) -> bool:
         """
         【写时复制 Copy-on-Write】：
         当准备向最后一个物理块追加写入且该块被多方共享 (`ref_count > 1`) 时，
@@ -139,7 +158,7 @@ class PagedBlockManager:
         self.cow_copy_count += 1
         return True
 
-    def swap_out_blocks(self, gpu_block_ids: List[int]) -> Optional[List[int]]:
+    def swap_out_blocks(self, gpu_block_ids: list[int]) -> list[int] | None:
         """
         【OS 页面换出 Swap-Out】：
         将抢占挂起请求的物理页快照通过 `swap_stream` 拷贝至 CPU 锁页内存，同步完成后释放 GPU 页引用。
@@ -149,7 +168,7 @@ class PagedBlockManager:
         if len(self.free_cpu_blocks) < len(gpu_block_ids):
             return None
 
-        cpu_ids: List[int] = []
+        cpu_ids: list[int] = []
         if self.swap_stream is not None:
             curr_stream = torch.cuda.current_stream(self.device)
             self.swap_stream.wait_stream(curr_stream)
@@ -171,7 +190,7 @@ class PagedBlockManager:
         self.release_blocks(gpu_block_ids)
         return cpu_ids
 
-    def swap_in_blocks(self, cpu_block_ids: List[int]) -> Optional[List[int]]:
+    def swap_in_blocks(self, cpu_block_ids: list[int]) -> list[int] | None:
         """
         【OS 页面换入 Swap-In】：
         从 CPU 锁页内存搬回新分配的 GPU 物理页帧。
@@ -182,7 +201,7 @@ class PagedBlockManager:
         if len(self.free_blocks) < len(cpu_block_ids):
             return None
 
-        gpu_ids: List[int] = []
+        gpu_ids: list[int] = []
         for _ in cpu_block_ids:
             bid = self.allocate_block()
             assert bid is not None
@@ -192,14 +211,14 @@ class PagedBlockManager:
             curr_stream = torch.cuda.current_stream(self.device)
             self.swap_stream.wait_stream(curr_stream)
             with torch.cuda.stream(self.swap_stream):
-                for c_bid, g_bid in zip(cpu_block_ids, gpu_ids):
+                for c_bid, g_bid in zip(cpu_block_ids, gpu_ids, strict=True):
                     self.gpu_kv_pool[:, :, g_bid].copy_(
                         self.cpu_swap_pool[:, :, c_bid], non_blocking=True
                     )
             self.swap_stream.synchronize()
             curr_stream.wait_stream(self.swap_stream)
         else:
-            for c_bid, g_bid in zip(cpu_block_ids, gpu_ids):
+            for c_bid, g_bid in zip(cpu_block_ids, gpu_ids, strict=True):
                 self.gpu_kv_pool[:, :, g_bid].copy_(self.cpu_swap_pool[:, :, c_bid])
 
         self.swap_in_blocks_count += len(cpu_block_ids)
@@ -207,12 +226,15 @@ class PagedBlockManager:
             self.free_cpu_blocks.append(c_bid)
         return gpu_ids
 
-    def compute_internal_fragmentation(self, active_seq_lens: List[int]) -> float:
+    def compute_internal_fragmentation(self, active_seq_lens: list[int]) -> float:
         """内部碎片率 = (已分配槽位总数 - 有效 Token 总数) / 已分配槽位总数"""
         if not active_seq_lens:
             return 0.0
         total_tokens = sum(active_seq_lens)
-        allocated_blocks = sum((length + self.block_size - 1) // self.block_size for length in active_seq_lens)
+        allocated_blocks = sum(
+            (length + self.block_size - 1) // self.block_size
+            for length in active_seq_lens
+        )
         allocated_slots = allocated_blocks * self.block_size
         if allocated_slots == 0:
             return 0.0

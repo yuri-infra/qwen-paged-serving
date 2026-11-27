@@ -19,7 +19,7 @@ import os
 import statistics
 import sys
 import time
-from typing import List
+
 import torch
 import torch.nn.functional as F
 import triton
@@ -29,24 +29,24 @@ if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
 from llm_serving import (
-    PagedBlockManager,
-    RadixTree,
-    CausalLMWeights,
-    Qwen2ChatTokenizer,
-    PagedTransformerRunner,
-    MonolithicBaselineRunner,
-    InferenceRequest,
-    ChunkedPrefillScheduler,
-    BaselineContinuousScheduler,
     AsyncSSEServingGateway,
+    BaselineContinuousScheduler,
+    CausalLMWeights,
+    ChunkedPrefillScheduler,
+    InferenceRequest,
+    MonolithicBaselineRunner,
+    PagedBlockManager,
+    PagedTransformerRunner,
+    Qwen2ChatTokenizer,
+    RadixTree,
+    get_paged_kernel_counters,
+    reset_paged_kernel_counters,
     stream_chat_completion_client,
     triton_paged_attention_decode,
-    reset_paged_kernel_counters,
-    get_paged_kernel_counters,
 )
 
 
-def percentile(values: List[float], p: float) -> float:
+def percentile(values: list[float], p: float) -> float:
     if not values:
         return 0.0
     s = sorted(values)
@@ -54,31 +54,43 @@ def percentile(values: List[float], p: float) -> float:
     return s[idx]
 
 
-def bench_dataplane_paged_kernel_vs_flatten_gather(qcfg, device: torch.device, dtype: torch.dtype):
+def bench_dataplane_paged_kernel_vs_flatten_gather(
+    qcfg, device: torch.device, dtype: torch.dtype
+):
     B = 16
     ctx_len = 1024
     bs = 16
     blks_per_seq = ctx_len // bs
     total_blks = B * blks_per_seq + 32
 
-    k_pool = torch.randn((total_blks, bs, qcfg.num_kv_heads, qcfg.head_dim), dtype=dtype, device=device)
-    v_pool = torch.randn((total_blks, bs, qcfg.num_kv_heads, qcfg.head_dim), dtype=dtype, device=device)
+    k_pool = torch.randn(
+        (total_blks, bs, qcfg.num_kv_heads, qcfg.head_dim), dtype=dtype, device=device
+    )
+    v_pool = torch.randn(
+        (total_blks, bs, qcfg.num_kv_heads, qcfg.head_dim), dtype=dtype, device=device
+    )
     q = torch.randn((B, qcfg.num_q_heads, qcfg.head_dim), dtype=dtype, device=device)
 
     perm = torch.randperm(total_blks, device=device, dtype=torch.int32)
-    dec_bt_i64 = perm[: B * blks_per_seq].to(torch.long).view(B, blks_per_seq).contiguous()
+    dec_bt_i64 = (
+        perm[: B * blks_per_seq].to(torch.long).view(B, blks_per_seq).contiguous()
+    )
     dec_bt_i32 = dec_bt_i64.to(torch.int32)
     ctx_lens = torch.full((B,), ctx_len, dtype=torch.int32, device=device)
     scale = 1.0 / math.sqrt(qcfg.head_dim)
 
-    def _fake_flatten_sdpa():
-        q_4d = q.unsqueeze(2)
-        k_contig = k_pool[dec_bt_i64].flatten(1, 2).permute(0, 2, 1, 3)
-        v_contig = v_pool[dec_bt_i64].flatten(1, 2).permute(0, 2, 1, 3)
-        return F.scaled_dot_product_attention(q_4d, k_contig, v_contig, is_causal=False, enable_gqa=True)
+    def _fake_flatten_sdpa(_q=q, _kp=k_pool, _vp=v_pool):
+        q_4d = _q.unsqueeze(2)
+        k_contig = _kp[dec_bt_i64].flatten(1, 2).permute(0, 2, 1, 3)
+        v_contig = _vp[dec_bt_i64].flatten(1, 2).permute(0, 2, 1, 3)
+        return F.scaled_dot_product_attention(
+            q_4d, k_contig, v_contig, is_causal=False, enable_gqa=True
+        )
 
-    def _true_triton_paged():
-        return triton_paged_attention_decode(q, k_pool, v_pool, dec_bt_i32, ctx_lens, ctx_len, scale)
+    def _true_triton_paged(_q=q, _kp=k_pool, _vp=v_pool):
+        return triton_paged_attention_decode(
+            _q, _kp, _vp, dec_bt_i32, ctx_lens, ctx_len, scale
+        )
 
     for _ in range(10):
         _fake_flatten_sdpa()
@@ -90,7 +102,9 @@ def bench_dataplane_paged_kernel_vs_flatten_gather(qcfg, device: torch.device, d
     m0 = torch.cuda.memory_allocated(device)
     out_f = _fake_flatten_sdpa()
     torch.cuda.synchronize()
-    fake_peak_mb = (torch.cuda.max_memory_allocated(device) - m0 - out_f.nbytes) / (1024.0 * 1024.0)
+    fake_peak_mb = (torch.cuda.max_memory_allocated(device) - m0 - out_f.nbytes) / (
+        1024.0 * 1024.0
+    )
     del out_f
 
     torch.cuda.empty_cache()
@@ -98,7 +112,11 @@ def bench_dataplane_paged_kernel_vs_flatten_gather(qcfg, device: torch.device, d
     m1 = torch.cuda.memory_allocated(device)
     out_t = _true_triton_paged()
     torch.cuda.synchronize()
-    true_peak_mb = max(0.0, (torch.cuda.max_memory_allocated(device) - m1 - out_t.nbytes) / (1024.0 * 1024.0))
+    true_peak_mb = max(
+        0.0,
+        (torch.cuda.max_memory_allocated(device) - m1 - out_t.nbytes)
+        / (1024.0 * 1024.0),
+    )
     del out_t
 
     fake_samples, true_samples = [], []
@@ -122,17 +140,25 @@ def bench_dataplane_paged_kernel_vs_flatten_gather(qcfg, device: torch.device, d
     }
 
 
-def _count_cuda_kernels_in_step(sched: ChunkedPrefillScheduler, prompt_tokens: List[int]) -> int:
+def _count_cuda_kernels_in_step(
+    sched: ChunkedPrefillScheduler, prompt_tokens: list[int]
+) -> int:
     r = InferenceRequest("prof_req", prompt_tokens, max_new_tokens=1, ignore_eos=True)
     sched.add_request(r)
     torch.cuda.synchronize()
-    with torch.profiler.profile(activities=[torch.profiler.ProfilerActivity.CUDA]) as prof:
+    with torch.profiler.profile(
+        activities=[torch.profiler.ProfilerActivity.CUDA]
+    ) as prof:
         sched.step()
     torch.cuda.synchronize()
-    return sum(1 for evt in prof.events() if evt.device_type == torch.autograd.DeviceType.CUDA)
+    return sum(
+        1 for evt in prof.events() if evt.device_type == torch.autograd.DeviceType.CUDA
+    )
 
 
-def bench_ttft_and_p3_fusion_ablation_aba(weights: CausalLMWeights, device: torch.device):
+def bench_ttft_and_p3_fusion_ablation_aba(
+    weights: CausalLMWeights, device: torch.device
+):
     """
     5 轮 ABA 交替测量：
     - 连续基线 1056-token TTFT
@@ -148,15 +174,35 @@ def bench_ttft_and_p3_fusion_ablation_aba(weights: CausalLMWeights, device: torc
     base_runner = MonolithicBaselineRunner(weights, max_batch_slots=4, max_seq_len=2048)
     base_sched = BaselineContinuousScheduler(base_runner)
 
-    bm_eager = PagedBlockManager(256, 16, cfg.num_layers, cfg.num_kv_heads, cfg.head_dim, dtype=dtype, device=device)
+    bm_eager = PagedBlockManager(
+        256,
+        16,
+        cfg.num_layers,
+        cfg.num_kv_heads,
+        cfg.head_dim,
+        dtype=dtype,
+        device=device,
+    )
     tree_eager = RadixTree(bm_eager)
     eager_runner = PagedTransformerRunner(weights, bm_eager, use_fused_ops=False)
-    eager_sched = ChunkedPrefillScheduler(bm_eager, tree_eager, eager_runner, max_num_batched_tokens=1056)
+    eager_sched = ChunkedPrefillScheduler(
+        bm_eager, tree_eager, eager_runner, max_num_batched_tokens=1056
+    )
 
-    bm_fused = PagedBlockManager(256, 16, cfg.num_layers, cfg.num_kv_heads, cfg.head_dim, dtype=dtype, device=device)
+    bm_fused = PagedBlockManager(
+        256,
+        16,
+        cfg.num_layers,
+        cfg.num_kv_heads,
+        cfg.head_dim,
+        dtype=dtype,
+        device=device,
+    )
     tree_fused = RadixTree(bm_fused)
     fused_runner = PagedTransformerRunner(weights, bm_fused, use_fused_ops=True)
-    fused_sched = ChunkedPrefillScheduler(bm_fused, tree_fused, fused_runner, max_num_batched_tokens=1056)
+    fused_sched = ChunkedPrefillScheduler(
+        bm_fused, tree_fused, fused_runner, max_num_batched_tokens=1056
+    )
 
     # 预热三套执行引擎
     for sc in (base_sched, eager_sched, fused_sched):
@@ -167,9 +213,11 @@ def bench_ttft_and_p3_fusion_ablation_aba(weights: CausalLMWeights, device: torc
     tree_eager.evict_lru_nodes(999)
     tree_fused.evict_lru_nodes(999)
 
-    def _run_sched_once(sc, rid: str, p_toks: List[int]) -> float:
+    def _run_sched_once(sc, rid: str, p_toks: list[int]) -> float:
         t0 = time.perf_counter()
-        r = InferenceRequest(rid, p_toks, max_new_tokens=1, arrival_time=t0, ignore_eos=True)
+        r = InferenceRequest(
+            rid, p_toks, max_new_tokens=1, arrival_time=t0, ignore_eos=True
+        )
         sc.add_request(r)
         while sc.has_unfinished_work():
             sc.step()
@@ -188,17 +236,21 @@ def bench_ttft_and_p3_fusion_ablation_aba(weights: CausalLMWeights, device: torc
     _run_sched_once(fused_sched, "seed_f", sys_prompt + [999, 1000])
 
     # 实测 32-token 命中步的真实硬件 CUDA Kernel 发射次数
-    eager_cuda_kernels = _count_cuda_kernels_in_step(eager_sched, sys_prompt + [701 + j for j in range(32)])
-    fused_cuda_kernels = _count_cuda_kernels_in_step(fused_sched, sys_prompt + [801 + j for j in range(32)])
+    eager_cuda_kernels = _count_cuda_kernels_in_step(
+        eager_sched, sys_prompt + [701 + j for j in range(32)]
+    )
+    fused_cuda_kernels = _count_cuda_kernels_in_step(
+        fused_sched, sys_prompt + [801 + j for j in range(32)]
+    )
 
     # 5 轮交替测量 Baseline vs Radix-Hit (Eager Norm/MLP) vs Radix-Hit (P3 Native .cu + Triton Fused)
     base_samples, hit_eager_samples, hit_fused_samples = [], [], []
     for i in range(5):
         dyn_q = sys_prompt + [x + i for x in user_tail]
-        b1 = _run_sched_once(base_sched, f"b_{2*i}", dyn_q)
+        b1 = _run_sched_once(base_sched, f"b_{2 * i}", dyn_q)
         he = _run_sched_once(eager_sched, f"he_{i}", dyn_q)
         hf = _run_sched_once(fused_sched, f"hf_{i}", dyn_q)
-        b2 = _run_sched_once(base_sched, f"b_{2*i+1}", dyn_q)
+        b2 = _run_sched_once(base_sched, f"b_{2 * i + 1}", dyn_q)
         base_samples.append(0.5 * (b1 + b2))
         hit_eager_samples.append(he)
         hit_fused_samples.append(hf)
@@ -209,7 +261,7 @@ def bench_ttft_and_p3_fusion_ablation_aba(weights: CausalLMWeights, device: torc
     med_hit_fused = statistics.median(hit_fused_samples)
 
     param_bytes = sum(p.numel() * p.element_size() for p in weights.parameters())
-    param_gb = param_bytes / (1024.0 ** 3)
+    param_gb = param_bytes / (1024.0**3)
 
     del base_runner, bm_eager, bm_fused
     torch.cuda.empty_cache()
@@ -234,8 +286,7 @@ def bench_hol_blocking_itl_aba(weights: CausalLMWeights, device: torch.device):
     decode_prompt_len = 64
     decode_gen_tokens = 18
     burst_prompts = [
-        [((i * 31 + k * 97) % 50000) + 100 for i in range(768)]
-        for k in range(4)
+        [((i * 31 + k * 97) % 50000) + 100 for i in range(768)] for k in range(4)
     ]
 
     def _measure_base():
@@ -244,7 +295,9 @@ def bench_hol_blocking_itl_aba(weights: CausalLMWeights, device: torch.device):
         reqs = []
         for d in range(num_decodes):
             p = [((i * 11 + d * 19) % 50000) + 80 for i in range(decode_prompt_len)]
-            r = InferenceRequest(f"bd_{d}", p, max_new_tokens=decode_gen_tokens, ignore_eos=True)
+            r = InferenceRequest(
+                f"bd_{d}", p, max_new_tokens=decode_gen_tokens, ignore_eos=True
+            )
             reqs.append(r)
             bs.add_request(r)
         while len(bs.running_decodes) < num_decodes or bs.waiting_queue:
@@ -252,7 +305,9 @@ def bench_hol_blocking_itl_aba(weights: CausalLMWeights, device: torch.device):
         for _ in range(3):
             bs.step()
         for k, bp in enumerate(burst_prompts):
-            bs.add_request(InferenceRequest(f"bb_{k}", bp, max_new_tokens=2, ignore_eos=True))
+            bs.add_request(
+                InferenceRequest(f"bb_{k}", bp, max_new_tokens=2, ignore_eos=True)
+            )
         while bs.has_unfinished_work():
             bs.step()
         itls = [x for r in reqs for x in r.itl_ms_list]
@@ -260,14 +315,24 @@ def bench_hol_blocking_itl_aba(weights: CausalLMWeights, device: torch.device):
         return percentile(itls, 50.0), percentile(itls, 99.0)
 
     def _measure_opt():
-        bm = PagedBlockManager(320, 16, cfg.num_layers, cfg.num_kv_heads, cfg.head_dim, dtype=dtype, device=device)
+        bm = PagedBlockManager(
+            320,
+            16,
+            cfg.num_layers,
+            cfg.num_kv_heads,
+            cfg.head_dim,
+            dtype=dtype,
+            device=device,
+        )
         tree = RadixTree(bm)
         orr = PagedTransformerRunner(weights, bm, use_fused_ops=True)
         osched = ChunkedPrefillScheduler(bm, tree, orr, max_num_batched_tokens=96)
         reqs = []
         for d in range(num_decodes):
             p = [((i * 11 + d * 19) % 50000) + 80 for i in range(decode_prompt_len)]
-            r = InferenceRequest(f"od_{d}", p, max_new_tokens=decode_gen_tokens, ignore_eos=True)
+            r = InferenceRequest(
+                f"od_{d}", p, max_new_tokens=decode_gen_tokens, ignore_eos=True
+            )
             reqs.append(r)
             osched.add_request(r)
         while any(r.state != "DECODING" for r in reqs):
@@ -275,7 +340,9 @@ def bench_hol_blocking_itl_aba(weights: CausalLMWeights, device: torch.device):
         for _ in range(3):
             osched.step()
         for k, bp in enumerate(burst_prompts):
-            osched.add_request(InferenceRequest(f"ob_{k}", bp, max_new_tokens=2, ignore_eos=True))
+            osched.add_request(
+                InferenceRequest(f"ob_{k}", bp, max_new_tokens=2, ignore_eos=True)
+            )
         while osched.has_unfinished_work():
             osched.step()
         itls = [x for r in reqs for x in r.itl_ms_list]
@@ -316,9 +383,11 @@ def bench_equal_vram_cold_start_throughput_swap_and_sse_jitter(
 
     sys_a = [((i * 17 + 5) % 50000) + 100 for i in range(1024)]
     sys_b = [((i * 23 + 9) % 50000) + 100 for i in range(1024)]
-    shared_histories = [[((g * 41 + j) % 50000) + 200 for j in range(256)] for g in range(4)]
+    shared_histories = [
+        [((g * 41 + j) % 50000) + 200 for j in range(256)] for g in range(4)
+    ]
 
-    workloads: List[List[int]] = []
+    workloads: list[list[int]] = []
     for idx in range(24):
         root_sys = sys_a if idx % 2 == 0 else sys_b
         turn_hist = shared_histories[idx % 4]
@@ -334,7 +403,9 @@ def bench_equal_vram_cold_start_throughput_swap_and_sse_jitter(
         torch.cuda.synchronize()
         t0 = time.perf_counter()
         for i, w in enumerate(workloads):
-            bs.add_request(InferenceRequest(f"btp_{i}", w, max_new_tokens=gen_len, ignore_eos=True))
+            bs.add_request(
+                InferenceRequest(f"btp_{i}", w, max_new_tokens=gen_len, ignore_eos=True)
+            )
         while bs.has_unfinished_work():
             bs.step()
         torch.cuda.synchronize()
@@ -345,7 +416,15 @@ def bench_equal_vram_cold_start_throughput_swap_and_sse_jitter(
         return elapsed, frag
 
     def _run_opt_tp_cold_start():
-        bm = PagedBlockManager(1024, 16, cfg.num_layers, cfg.num_kv_heads, cfg.head_dim, dtype=dtype, device=device)
+        bm = PagedBlockManager(
+            1024,
+            16,
+            cfg.num_layers,
+            cfg.num_kv_heads,
+            cfg.head_dim,
+            dtype=dtype,
+            device=device,
+        )
         tree = RadixTree(bm)
         orr = PagedTransformerRunner(weights, bm, use_fused_ops=True)
         osched = ChunkedPrefillScheduler(bm, tree, orr, max_num_batched_tokens=512)
@@ -354,7 +433,9 @@ def bench_equal_vram_cold_start_throughput_swap_and_sse_jitter(
         torch.cuda.synchronize()
         t0 = time.perf_counter()
         for i, w in enumerate(workloads):
-            osched.add_request(InferenceRequest(f"otp_{i}", w, max_new_tokens=gen_len, ignore_eos=True))
+            osched.add_request(
+                InferenceRequest(f"otp_{i}", w, max_new_tokens=gen_len, ignore_eos=True)
+            )
         while osched.has_unfinished_work():
             osched.step()
         torch.cuda.synchronize()
@@ -366,7 +447,10 @@ def bench_equal_vram_cold_start_throughput_swap_and_sse_jitter(
         tot_p = sum(len(r.prompt_tokens) for r in osched.finished_requests)
         hit_p = sum(r.matched_prefix_tokens for r in osched.finished_requests)
         hit_pct = (hit_p / tot_p) * 100.0
-        frag = (sum(osched.peak_fragmentation_samples) / len(osched.peak_fragmentation_samples)) * 100.0
+        frag = (
+            sum(osched.peak_fragmentation_samples)
+            / len(osched.peak_fragmentation_samples)
+        ) * 100.0
         del bm
         torch.cuda.empty_cache()
         return elapsed, frag, hit_pct, k_cnts
@@ -385,12 +469,29 @@ def bench_equal_vram_cold_start_throughput_swap_and_sse_jitter(
     opt_tps = total_gen_tokens / statistics.median(o_el_list)
 
     # 紧缩 GPU 显存池 (36 块) Swap 抢占闭环实测
-    bm_tight = PagedBlockManager(36, 16, cfg.num_layers, cfg.num_kv_heads, cfg.head_dim, num_cpu_swap_blocks=64, dtype=dtype, device=device)
+    bm_tight = PagedBlockManager(
+        36,
+        16,
+        cfg.num_layers,
+        cfg.num_kv_heads,
+        cfg.head_dim,
+        num_cpu_swap_blocks=64,
+        dtype=dtype,
+        device=device,
+    )
     tree_tight = RadixTree(bm_tight)
-    sched_tight = ChunkedPrefillScheduler(bm_tight, tree_tight, PagedTransformerRunner(weights, bm_tight), max_num_batched_tokens=64, watermark_blocks=2)
+    sched_tight = ChunkedPrefillScheduler(
+        bm_tight,
+        tree_tight,
+        PagedTransformerRunner(weights, bm_tight),
+        max_num_batched_tokens=64,
+        watermark_blocks=2,
+    )
     for r_i in range(8):
         p = [((r_i * 61 + k * 17) % 50000) + 120 for k in range(60)]
-        sched_tight.add_request(InferenceRequest(f"tight_{r_i}", p, max_new_tokens=28, ignore_eos=True))
+        sched_tight.add_request(
+            InferenceRequest(f"tight_{r_i}", p, max_new_tokens=28, ignore_eos=True)
+        )
     t_sw = time.perf_counter()
     while sched_tight.has_unfinished_work():
         sched_tight.step()
@@ -401,8 +502,21 @@ def bench_equal_vram_cold_start_throughput_swap_and_sse_jitter(
 
     # 异步 SSE 网关 768-Token 重 Prefill 期间 2ms 事件循环心跳抖动实测
     async def _measure_sse_jitter():
-        bm_g = PagedBlockManager(128, 16, cfg.num_layers, cfg.num_kv_heads, cfg.head_dim, dtype=dtype, device=device)
-        sched_g = ChunkedPrefillScheduler(bm_g, RadixTree(bm_g), PagedTransformerRunner(weights, bm_g), max_num_batched_tokens=1024)
+        bm_g = PagedBlockManager(
+            128,
+            16,
+            cfg.num_layers,
+            cfg.num_kv_heads,
+            cfg.head_dim,
+            dtype=dtype,
+            device=device,
+        )
+        sched_g = ChunkedPrefillScheduler(
+            bm_g,
+            RadixTree(bm_g),
+            PagedTransformerRunner(weights, bm_g),
+            max_num_batched_tokens=1024,
+        )
         gw = AsyncSSEServingGateway(sched_g, tokenizer=tokenizer)
         port = await gw.start()
         jitters = []
@@ -419,7 +533,9 @@ def bench_equal_vram_cold_start_throughput_swap_and_sse_jitter(
         pt = asyncio.create_task(_probe())
         await asyncio.sleep(0.01)
         p768 = [((i * 19 + 7) % 30000) + 200 for i in range(768)]
-        async for _ in stream_chat_completion_client("127.0.0.1", port, prompt_tokens=p768, max_new_tokens=6, ignore_eos=True):
+        async for _ in stream_chat_completion_client(
+            "127.0.0.1", port, prompt_tokens=p768, max_new_tokens=6, ignore_eos=True
+        ):
             pass
         stop_flag = True
         await pt
@@ -450,21 +566,39 @@ def main():
     device = torch.device("cuda:0")
     props = torch.cuda.get_device_properties(0)
 
-    weights = CausalLMWeights.from_qwen2_pretrained(device=device, dtype=torch.bfloat16, max_seq_len=2048)
+    weights = CausalLMWeights.from_qwen2_pretrained(
+        device=device, dtype=torch.bfloat16, max_seq_len=2048
+    )
     tokenizer = Qwen2ChatTokenizer()
     cfg = weights.cfg
 
     print("=" * 82)
-    print(f"[Hardware] {props.name} ({props.multi_processor_count} SMs, {props.total_memory / (1024**3):.2f} GB)")
+    print(
+        f"[Hardware] {props.name} ({props.multi_processor_count} SMs, {props.total_memory / (1024**3):.2f} GB)"
+    )
     print(
         f"[Model]    Real Pretrained Qwen2.5-0.5B-Instruct ({cfg.num_layers} Layers, Hidden={cfg.hidden_dim}, "
         f"{cfg.num_q_heads}Q/{cfg.num_kv_heads}KV, Vocab={cfg.vocab_size}, BF16)"
     )
     print("=" * 82)
 
-    bm_demo = PagedBlockManager(64, 16, cfg.num_layers, cfg.num_kv_heads, cfg.head_dim, dtype=torch.bfloat16, device=device)
-    sched_demo = ChunkedPrefillScheduler(bm_demo, RadixTree(bm_demo), PagedTransformerRunner(weights, bm_demo), 64)
-    demo_req = InferenceRequest("demo", tokenizer.encode_chat("用一句话说明分页内存如何消除外部碎片。"), max_new_tokens=36)
+    bm_demo = PagedBlockManager(
+        64,
+        16,
+        cfg.num_layers,
+        cfg.num_kv_heads,
+        cfg.head_dim,
+        dtype=torch.bfloat16,
+        device=device,
+    )
+    sched_demo = ChunkedPrefillScheduler(
+        bm_demo, RadixTree(bm_demo), PagedTransformerRunner(weights, bm_demo), 64
+    )
+    demo_req = InferenceRequest(
+        "demo",
+        tokenizer.encode_chat("用一句话说明分页内存如何消除外部碎片。"),
+        max_new_tokens=36,
+    )
     sched_demo.add_request(demo_req)
     while sched_demo.has_unfinished_work():
         sched_demo.step()
@@ -475,7 +609,9 @@ def main():
     r_dp = bench_dataplane_paged_kernel_vs_flatten_gather(cfg, device, torch.bfloat16)
     r_ttft = bench_ttft_and_p3_fusion_ablation_aba(weights, device)
     r_itl = bench_hol_blocking_itl_aba(weights, device)
-    r_tp = bench_equal_vram_cold_start_throughput_swap_and_sse_jitter(weights, tokenizer, device)
+    r_tp = bench_equal_vram_cold_start_throughput_swap_and_sse_jitter(
+        weights, tokenizer, device
+    )
 
     theo_bw_floor_ms = (r_ttft["model_weight_gb"] / 312.6) * 1000.0
 
@@ -485,7 +621,7 @@ def main():
         f"- **实测时间**：{time.strftime('%Y-%m-%d %H:%M:%S')}",
         f"- **实测硬件**：`{props.name}`（`{props.multi_processor_count}` SMs，显存 `{props.total_memory / (1024**3):.2f} GB`，256MB 持续 D2D 物理带宽上限 `~312.6 GB/s`）",
         f"- **实测模型**：本地真实预训练 **`Qwen/Qwen2.5-0.5B-Instruct`**（`{cfg.num_layers}` 层，`Hidden={cfg.hidden_dim}`，GQA `{cfg.num_q_heads}Q/{cfg.num_kv_heads}KV`，`HeadDim={cfg.head_dim}`，`Vocab={cfg.vocab_size}`，`BF16` 权重总计 `{r_ttft['model_weight_gb']:.2f} GB`）",
-        f"- **真实中文推理抽样校验**：Prompt `\"用一句话说明分页内存如何消除外部碎片。\"` → 引擎流式输出：`\"{demo_text}\"`",
+        f'- **真实中文推理抽样校验**：Prompt `"用一句话说明分页内存如何消除外部碎片。"` → 引擎流式输出：`"{demo_text}"`',
         f"- **数据面底层 Triton 核函数单轮实测调用计数**：`{r_tp['kernel_cnts']}`（零 `.flatten()` 连续化拷贝）",
         "",
         "---",
@@ -537,7 +673,7 @@ def main():
         "## 3. 微架构瓶颈剖析与跨项目联动消融（为什么 32-Token 命中 TTFT 高于理论带宽下界）",
         "",
         f"1. **纯物理显存带宽下界估算**：`Qwen2.5-0.5B-Instruct` 全模型 BF16 参数约 `{r_ttft['model_weight_gb']:.2f} GB`，按本机 RTX 5060 实测持续 D2D 物理带宽上限 `312.6 GB/s` 折算，单次读取全部权重的纯 DRAM 传输下界约为 **`{theo_bw_floor_ms:.2f} ms`**。",
-        f"2. **Host 内核发射税（Launch Overhead）定量拆解**：在 `M=32` 的小 Batch 尾块重算场景下，单算子 GPU 实际执行耗时仅十余微秒，瓶颈转移至 WSL2 CPU 端 Python/ATen Dispatcher 与 Triton 发射开销：",
+        "2. **Host 内核发射税（Launch Overhead）定量拆解**：在 `M=32` 的小 Batch 尾块重算场景下，单算子 GPU 实际执行耗时仅十余微秒，瓶颈转移至 WSL2 CPU 端 Python/ATen Dispatcher 与 Triton 发射开销：",
         f"   - 未启用融合算子时（`use_fused_ops=False`），`torch.profiler` 实测单步共发射 **`{r_ttft['eager_cuda_kernels']}`** 个 CUDA Kernels（每层 `_qwen2_rmsnorm` 拆分为 `to(fp32)/pow/mean/rsqrt/mul/to(bf16)/mul` 等零碎逐元素内核 + `chunk/silu/mul`），CPU 发射排队延迟将该步拉长至 **`{r_ttft['hit_eager_ttft_ms']:.2f} ms`**；",
         f"   - 联动挂载 **`fused-cuda-triton-inductor`** 的原生 CUDA C++ `.cu` `FusedAddRMSNorm`（`uint4` 128-bit 向量化单 Pass 寄存器驻留）与 `Triton SwiGLU` 后，单步 CUDA Kernel 发射数压减至 **`{r_ttft['fused_cuda_kernels']}`** 个（消除 `{r_ttft['eager_cuda_kernels'] - r_ttft['fused_cuda_kernels']}` 次冗余小内核发射与中间激活读写），命中 TTFT 进一步降至 **`{r_ttft['hit_ttft_ms']:.2f} ms`**（提速 **`{r_ttft['fusion_gain_pct']:.1f}%`**）。",
         "   - 剩余耗时与 `~3.0 ms` 纯带宽下界的差距主要来自 24 层未启用 `CUDA Graphs` 捕获的 Python 循环调度及独立 `q/k/v` 小矩阵 GEMM 波次量化；若对固定 Decode Batch 进一步引入 `CUDA Graphs` 固化整图发射，可继续逼近硬件带宽下界。",
@@ -546,12 +682,14 @@ def main():
         "",
         "## 4. 紧缩显存池 LIFO `Swap-Out / Swap-In` 抢占闭环实测",
         "",
-        f"- **测试配置**：物理池仅限 `36` 个块（容量 `576` tokens），并发注入 `8` 条各需 `88` tokens（总峰值需求 `48` 块 > `36` 块）的生成请求。",
+        "- **测试配置**：物理池仅限 `36` 个块（容量 `576` tokens），并发注入 `8` 条各需 `88` tokens（总峰值需求 `48` 块 > `36` 块）的生成请求。",
         f"- **实测抢占统计**：触发抢占 **`{r_tp['swap_preemptions']}`** 次，异步换出至 CPU Pinned Memory **`{r_tp['swap_out_blks']}`** 块，换入恢复 **`{r_tp['swap_in_blks']}`** 块，8 条请求全部无死锁跑完（总耗时 `{r_tp['swap_elapsed_ms']:.1f} ms`），结束后 GPU/CPU 空闲块 100% 归位守恒。",
     ]
 
     report_md = "\n".join(lines) + "\n"
-    out_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "local_serving_benchmark_report.md")
+    out_path = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "local_serving_benchmark_report.md"
+    )
     with open(out_path, "w", encoding="utf-8") as f:
         f.write(report_md)
 

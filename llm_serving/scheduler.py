@@ -4,17 +4,18 @@
 
 import collections
 import time
-from typing import Callable, Deque, Dict, List, Optional, Tuple
+from collections.abc import Callable
+
 import torch
 
 from .block_manager import PagedBlockManager
-from .radix_cache import RadixTree, RadixTreeNode
 from .model_runner import (
     MonolithicBaselineRunner,
     PagedTransformerRunner,
     SamplingParams,
     SequenceSliceMeta,
 )
+from .radix_cache import RadixTree, RadixTreeNode
 
 
 class RequestState:
@@ -32,13 +33,13 @@ class InferenceRequest:
     def __init__(
         self,
         req_id: str,
-        prompt_tokens: List[int],
+        prompt_tokens: list[int],
         max_new_tokens: int = 16,
-        arrival_time: Optional[float] = None,
-        on_token_callback: Optional[Callable[[int, bool], None]] = None,
-        eos_token_id: Optional[int] = None,
+        arrival_time: float | None = None,
+        on_token_callback: Callable[[int, bool], None] | None = None,
+        eos_token_id: int | None = None,
         ignore_eos: bool = False,
-        sampling_params: Optional[SamplingParams] = None,
+        sampling_params: SamplingParams | None = None,
     ):
         if not isinstance(prompt_tokens, (list, tuple)) or len(prompt_tokens) == 0:
             raise ValueError("prompt_tokens 必须为非空整数列表")
@@ -46,40 +47,54 @@ class InferenceRequest:
             if isinstance(t, bool) or not isinstance(t, int):
                 raise ValueError(f"prompt_tokens[{idx}] 必须为整数，实际为: {t!r}")
 
-        if isinstance(max_new_tokens, bool) or not isinstance(max_new_tokens, int) or max_new_tokens < 1:
-            raise ValueError(f"max_new_tokens 必须为 >= 1 的整数，实际为: {max_new_tokens!r}")
+        if (
+            isinstance(max_new_tokens, bool)
+            or not isinstance(max_new_tokens, int)
+            or max_new_tokens < 1
+        ):
+            raise ValueError(
+                f"max_new_tokens 必须为 >= 1 的整数，实际为: {max_new_tokens!r}"
+            )
 
         self.req_id = str(req_id)
         self.prompt_tokens = list(prompt_tokens)
         self.max_new_tokens = max_new_tokens
-        self.arrival_time = arrival_time if arrival_time is not None else time.perf_counter()
+        self.arrival_time = (
+            arrival_time if arrival_time is not None else time.perf_counter()
+        )
         self.on_token_callback = on_token_callback
         self.eos_token_id = eos_token_id
         self.ignore_eos = bool(ignore_eos)
-        self.sampling_params: SamplingParams = sampling_params if sampling_params is not None else SamplingParams()
-        self.rng: Optional[torch.Generator] = None
+        self.sampling_params: SamplingParams = (
+            sampling_params if sampling_params is not None else SamplingParams()
+        )
+        self.rng: torch.Generator | None = None
 
         self.state = RequestState.WAITING
         self.matched_prefix_tokens: int = 0
         self.kv_computed_tokens: int = 0
-        self.matched_node: Optional[RadixTreeNode] = None
-        self.block_table: List[int] = []
-        self.swapped_cpu_blocks: List[int] = []
+        self.matched_node: RadixTreeNode | None = None
+        self.block_table: list[int] = []
+        self.swapped_cpu_blocks: list[int] = []
         self.preempt_count: int = 0
 
-        self.generated_tokens: List[int] = []
-        self.first_token_time: Optional[float] = None
-        self.last_token_time: Optional[float] = None
-        self.itl_ms_list: List[float] = []
-        self.finish_time: Optional[float] = None
+        self.generated_tokens: list[int] = []
+        self.first_token_time: float | None = None
+        self.last_token_time: float | None = None
+        self.itl_ms_list: list[float] = []
+        self.finish_time: float | None = None
 
     @property
-    def full_sequence_tokens(self) -> List[int]:
+    def full_sequence_tokens(self) -> list[int]:
         return self.prompt_tokens + self.generated_tokens
 
     @property
     def uncomputed_tokens_count(self) -> int:
-        return len(self.prompt_tokens) + len(self.generated_tokens) - self.kv_computed_tokens
+        return (
+            len(self.prompt_tokens)
+            + len(self.generated_tokens)
+            - self.kv_computed_tokens
+        )
 
     @property
     def is_finished(self) -> bool:
@@ -99,7 +114,11 @@ class InferenceRequest:
         self.last_token_time = now
         self.generated_tokens.append(token_id)
 
-        hit_eos = (not self.ignore_eos) and (self.eos_token_id is not None) and (token_id == self.eos_token_id)
+        hit_eos = (
+            (not self.ignore_eos)
+            and (self.eos_token_id is not None)
+            and (token_id == self.eos_token_id)
+        )
         done = hit_eos or (len(self.generated_tokens) >= self.max_new_tokens)
         if done:
             self.state = RequestState.FINISHED
@@ -127,12 +146,12 @@ class ChunkedPrefillScheduler:
         self.max_num_batched_tokens = max_num_batched_tokens
         self.watermark_blocks = watermark_blocks
 
-        self.waiting_queue: Deque[InferenceRequest] = collections.deque()
-        self.running_queue: List[InferenceRequest] = []
-        self.swapped_queue: Deque[InferenceRequest] = collections.deque()
-        self.finished_requests: List[InferenceRequest] = []
-        self.aborted_requests: List[InferenceRequest] = []
-        self.peak_fragmentation_samples: List[float] = []
+        self.waiting_queue: collections.deque[InferenceRequest] = collections.deque()
+        self.running_queue: list[InferenceRequest] = []
+        self.swapped_queue: collections.deque[InferenceRequest] = collections.deque()
+        self.finished_requests: list[InferenceRequest] = []
+        self.aborted_requests: list[InferenceRequest] = []
+        self.peak_fragmentation_samples: list[float] = []
 
         self.num_preemptions: int = 0
         self.num_swap_outs: int = 0
@@ -148,7 +167,12 @@ class ChunkedPrefillScheduler:
             raise ValueError(f"请求 {req.req_id} 的 prompt_tokens 不能为空")
         vocab_size = self.runner.cfg.vocab_size
         for idx, tok in enumerate(req.prompt_tokens):
-            if isinstance(tok, bool) or not isinstance(tok, int) or tok < 0 or tok >= vocab_size:
+            if (
+                isinstance(tok, bool)
+                or not isinstance(tok, int)
+                or tok < 0
+                or tok >= vocab_size
+            ):
                 raise ValueError(
                     f"请求 {req.req_id} 的 prompt_tokens[{idx}]={tok!r} 越界，必须为 [0, {vocab_size}) 内的整数"
                 )
@@ -177,7 +201,9 @@ class ChunkedPrefillScheduler:
     def _bind_radix_prefix_on_admit(self, req: InferenceRequest) -> None:
         if req.block_table or req.kv_computed_tokens > 0:
             return
-        matched_toks, matched_blks, node = self.radix_tree.match_prefix(req.prompt_tokens)
+        matched_toks, matched_blks, node = self.radix_tree.match_prefix(
+            req.prompt_tokens
+        )
         if not matched_toks:
             return
 
@@ -214,9 +240,9 @@ class ChunkedPrefillScheduler:
                 return True
         return False
 
-    def abort_all_unfinished(self) -> List[InferenceRequest]:
+    def abort_all_unfinished(self) -> list[InferenceRequest]:
         """引擎异常故障隔离或强制停机时，一次性全额回收所有在途请求占用的块与树引用锁"""
-        aborted_now: List[InferenceRequest] = []
+        aborted_now: list[InferenceRequest] = []
         for q in (self.waiting_queue, self.swapped_queue):
             while q:
                 req = q.popleft()
@@ -246,7 +272,9 @@ class ChunkedPrefillScheduler:
         # 断开回调闭包引用环，避免积压循环垃圾触发 Python Gen-2 GC 停顿
         req.on_token_callback = None
 
-    def _ensure_blocks_for_target_len(self, req: InferenceRequest, target_len: int) -> bool:
+    def _ensure_blocks_for_target_len(
+        self, req: InferenceRequest, target_len: int
+    ) -> bool:
         needed_blocks = (target_len + self.block_size - 1) // self.block_size
         missing = max(0, needed_blocks - len(req.block_table))
 
@@ -259,11 +287,21 @@ class ChunkedPrefillScheduler:
 
         total_needed = missing + cow_needed
         if total_needed > 0 and self.bm.num_free_blocks < total_needed:
-            self.radix_tree.evict_lru_nodes(total_needed - self.bm.num_free_blocks + self.watermark_blocks)
+            self.radix_tree.evict_lru_nodes(
+                total_needed - self.bm.num_free_blocks + self.watermark_blocks
+            )
 
-        if cow_needed == 1 and self.bm.num_free_blocks < total_needed and req.matched_node is not None:
-            req.matched_node = self.radix_tree.downgrade_lock_to_prefix_blocks(req.matched_node, first_write_blk)
-            self.radix_tree.evict_lru_nodes(max(1, total_needed - self.bm.num_free_blocks))
+        if (
+            cow_needed == 1
+            and self.bm.num_free_blocks < total_needed
+            and req.matched_node is not None
+        ):
+            req.matched_node = self.radix_tree.downgrade_lock_to_prefix_blocks(
+                req.matched_node, first_write_blk
+            )
+            self.radix_tree.evict_lru_nodes(
+                max(1, total_needed - self.bm.num_free_blocks)
+            )
             bid_after = req.block_table[first_write_blk]
             cow_needed = 1 if self.bm.block_ref_counts.get(bid_after, 0) > 1 else 0
             total_needed = missing + cow_needed
@@ -279,13 +317,17 @@ class ChunkedPrefillScheduler:
                 old_bid = req.block_table[first_write_blk]
                 new_bid = self.bm.allocate_block()
                 assert new_bid is not None
-                self.bm.gpu_kv_pool[:, :, new_bid].copy_(self.bm.gpu_kv_pool[:, :, old_bid])
+                self.bm.gpu_kv_pool[:, :, new_bid].copy_(
+                    self.bm.gpu_kv_pool[:, :, old_bid]
+                )
                 self.bm.free_block(old_bid)
                 req.block_table[first_write_blk] = new_bid
                 self.bm.cow_copy_count += 1
 
             if req.matched_node is not None:
-                req.matched_node = self.radix_tree.downgrade_lock_to_prefix_blocks(req.matched_node, first_write_blk)
+                req.matched_node = self.radix_tree.downgrade_lock_to_prefix_blocks(
+                    req.matched_node, first_write_blk
+                )
 
         for _ in range(missing):
             bid = self.bm.allocate_block()
@@ -299,7 +341,9 @@ class ChunkedPrefillScheduler:
             self.radix_tree.unlock_ref(victim.matched_node)
             victim.matched_node = None
 
-        valid_blks_cnt = (victim.kv_computed_tokens + self.block_size - 1) // self.block_size
+        valid_blks_cnt = (
+            victim.kv_computed_tokens + self.block_size - 1
+        ) // self.block_size
         valid_blks = victim.block_table[:valid_blks_cnt]
         extra_blks = victim.block_table[valid_blks_cnt:]
         if extra_blks:
@@ -328,10 +372,12 @@ class ChunkedPrefillScheduler:
 
     def step(self) -> int:
         budget = self.max_num_batched_tokens
-        batch_meta: List[SequenceSliceMeta] = []
-        step_requests: Dict[str, Tuple[InferenceRequest, int]] = {}
+        batch_meta: list[SequenceSliceMeta] = []
+        step_requests: dict[str, tuple[InferenceRequest, int]] = {}
 
-        self.running_queue.sort(key=lambda r: 0 if r.state == RequestState.DECODING else 1)
+        self.running_queue.sort(
+            key=lambda r: 0 if r.state == RequestState.DECODING else 1
+        )
 
         # ---------------- 阶段 1：调度 RUNNING 队列 ----------------
         idx = 0
@@ -395,13 +441,22 @@ class ChunkedPrefillScheduler:
             cand = self.swapped_queue[0]
             full_seq = cand.full_sequence_tokens
             rem = len(full_seq) - cand.kv_computed_tokens
-            chunk_len = 1 if (len(cand.generated_tokens) > 0 and rem == 1) else min(rem, budget)
+            chunk_len = (
+                1 if (len(cand.generated_tokens) > 0 and rem == 1) else min(rem, budget)
+            )
             target_len = cand.kv_computed_tokens + chunk_len
             needed_total_blks = (target_len + self.block_size - 1) // self.block_size
 
-            required_with_headroom = min(self.bm.num_gpu_blocks, needed_total_blks + min(2, self.watermark_blocks))
+            required_with_headroom = min(
+                self.bm.num_gpu_blocks,
+                needed_total_blks + min(2, self.watermark_blocks),
+            )
             if self.bm.num_free_blocks < required_with_headroom:
-                self.radix_tree.evict_lru_nodes(required_with_headroom - self.bm.num_free_blocks + self.watermark_blocks)
+                self.radix_tree.evict_lru_nodes(
+                    required_with_headroom
+                    - self.bm.num_free_blocks
+                    + self.watermark_blocks
+                )
             if self.bm.num_free_blocks < needed_total_blks:
                 break
 
@@ -433,7 +488,11 @@ class ChunkedPrefillScheduler:
                 self.num_swap_ins += 1
 
             self.swapped_queue.popleft()
-            cand.state = RequestState.DECODING if (len(cand.generated_tokens) > 0 and rem == 1) else RequestState.PREFILLING
+            cand.state = (
+                RequestState.DECODING
+                if (len(cand.generated_tokens) > 0 and rem == 1)
+                else RequestState.PREFILLING
+            )
             self.running_queue.append(cand)
 
             start_pos = cand.kv_computed_tokens
@@ -503,7 +562,9 @@ class ChunkedPrefillScheduler:
             if (r.kv_computed_tokens + step_requests.get(r.req_id, (r, 0))[1]) > 0
         ]
         if active_lens:
-            self.peak_fragmentation_samples.append(self.bm.compute_internal_fragmentation(active_lens))
+            self.peak_fragmentation_samples.append(
+                self.bm.compute_internal_fragmentation(active_lens)
+            )
 
         # ---------------- 阶段 4：下发真实 Triton PagedAttention 混合前向并更新状态 ----------------
         sampled_map = self.runner.execute_mixed_step(batch_meta)
@@ -511,7 +572,7 @@ class ChunkedPrefillScheduler:
             torch.cuda.synchronize(self.bm.device)
         now = time.perf_counter()
 
-        newly_finished: List[InferenceRequest] = []
+        newly_finished: list[InferenceRequest] = []
         for meta in batch_meta:
             req, advance_len = step_requests[meta.req_id]
             if req.is_finished:
@@ -521,12 +582,18 @@ class ChunkedPrefillScheduler:
 
             if meta.need_next_token:
                 if len(req.generated_tokens) == 0:
-                    leaf_node = self.radix_tree.insert_sequence(req.prompt_tokens, req.block_table)
+                    leaf_node = self.radix_tree.insert_sequence(
+                        req.prompt_tokens, req.block_table
+                    )
                     if req.matched_node is not None:
                         self.radix_tree.unlock_ref(req.matched_node)
-                    shared_cnt = self.radix_tree.count_matching_blocks_on_path(leaf_node, req.block_table)
+                    shared_cnt = self.radix_tree.count_matching_blocks_on_path(
+                        leaf_node, req.block_table
+                    )
                     self.radix_tree.lock_ref(leaf_node)
-                    req.matched_node = self.radix_tree.downgrade_lock_to_prefix_blocks(leaf_node, shared_cnt)
+                    req.matched_node = self.radix_tree.downgrade_lock_to_prefix_blocks(
+                        leaf_node, shared_cnt
+                    )
 
                 req.state = RequestState.DECODING
                 next_tok = sampled_map[req.req_id]
@@ -549,10 +616,10 @@ class BaselineContinuousScheduler:
 
     def __init__(self, runner: MonolithicBaselineRunner):
         self.runner = runner
-        self.waiting_queue: Deque[InferenceRequest] = collections.deque()
-        self.running_decodes: List[InferenceRequest] = []
-        self.finished_requests: List[InferenceRequest] = []
-        self.fragmentation_samples: List[float] = []
+        self.waiting_queue: collections.deque[InferenceRequest] = collections.deque()
+        self.running_decodes: list[InferenceRequest] = []
+        self.finished_requests: list[InferenceRequest] = []
+        self.fragmentation_samples: list[float] = []
 
     def has_unfinished_work(self) -> bool:
         return bool(self.waiting_queue or self.running_decodes)
@@ -560,13 +627,20 @@ class BaselineContinuousScheduler:
     def add_request(self, req: InferenceRequest) -> None:
         vocab_size = self.runner.cfg.vocab_size
         for idx, tok in enumerate(req.prompt_tokens):
-            if isinstance(tok, bool) or not isinstance(tok, int) or tok < 0 or tok >= vocab_size:
+            if (
+                isinstance(tok, bool)
+                or not isinstance(tok, int)
+                or tok < 0
+                or tok >= vocab_size
+            ):
                 raise ValueError(
                     f"请求 {req.req_id} 的 prompt_tokens[{idx}]={tok!r} 越界，必须为 [0, {vocab_size}) 内的整数"
                 )
         max_total = len(req.prompt_tokens) + req.max_new_tokens
         if max_total > self.runner.max_seq_len:
-            raise ValueError(f"请求 {req.req_id} 最大总长度 {max_total} 超出上限 {self.runner.max_seq_len}")
+            raise ValueError(
+                f"请求 {req.req_id} 最大总长度 {max_total} 超出上限 {self.runner.max_seq_len}"
+            )
 
         if req.eos_token_id is None and self.runner.cfg.eos_token_id >= 0:
             req.eos_token_id = self.runner.cfg.eos_token_id
@@ -601,8 +675,12 @@ class BaselineContinuousScheduler:
         if not self.running_decodes:
             return 0
 
-        active_lens = [len(r.prompt_tokens) + len(r.generated_tokens) for r in self.running_decodes]
-        self.fragmentation_samples.append(self.runner.compute_contiguous_fragmentation(active_lens))
+        active_lens = [
+            len(r.prompt_tokens) + len(r.generated_tokens) for r in self.running_decodes
+        ]
+        self.fragmentation_samples.append(
+            self.runner.compute_contiguous_fragmentation(active_lens)
+        )
 
         decode_items = [
             (
@@ -619,7 +697,7 @@ class BaselineContinuousScheduler:
             torch.cuda.synchronize(self.runner.device)
         now = time.perf_counter()
 
-        done_list: List[InferenceRequest] = []
+        done_list: list[InferenceRequest] = []
         for req in self.running_decodes:
             req.kv_computed_tokens += 1
             req.record_new_token(next_map[req.req_id], now)

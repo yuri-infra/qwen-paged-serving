@@ -19,6 +19,7 @@
 
 import asyncio
 import collections
+import contextlib
 import gc
 import json
 import os
@@ -26,14 +27,14 @@ import queue
 import sys
 import threading
 import uuid
-from typing import Any, AsyncIterator, Dict, List, Optional, Set, Tuple
+from collections.abc import AsyncIterator
+from typing import Any
 
 from .model_runner import Qwen2ChatTokenizer, SamplingParams, SequenceSliceMeta
-from .paged_attention import get_paged_kernel_counters, PAGED_KERNEL_COUNTERS
+from .paged_attention import PAGED_KERNEL_COUNTERS, get_paged_kernel_counters
 from .scheduler import ChunkedPrefillScheduler, InferenceRequest, RequestState
 
-
-TokenQueueItem = Tuple[Optional[int], bool, int, Optional[str], Optional[str]]
+TokenQueueItem = tuple[int | None, bool, int, str | None, str | None]
 
 
 def _reject_nonfinite_json_constant(val: str) -> Any:
@@ -51,7 +52,7 @@ class AsyncSSEServingGateway:
     def __init__(
         self,
         scheduler: ChunkedPrefillScheduler,
-        tokenizer: Optional[Qwen2ChatTokenizer] = None,
+        tokenizer: Qwen2ChatTokenizer | None = None,
         host: str = "127.0.0.1",
         port: int = 0,
     ):
@@ -59,46 +60,54 @@ class AsyncSSEServingGateway:
         self.tokenizer = tokenizer
         self.host = host
         self.port = port
-        self._server: Optional[asyncio.AbstractServer] = None
-        self._loop: Optional[asyncio.AbstractEventLoop] = None
-        self._cmd_queue: "queue.Queue[Tuple[str, Any]]" = queue.Queue()
+        self._server: asyncio.AbstractServer | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._cmd_queue: queue.Queue[tuple[str, Any]] = queue.Queue()
         self._wakeup_event = threading.Event()
-        self._worker_thread: Optional[threading.Thread] = None
+        self._worker_thread: threading.Thread | None = None
         self._running = False
         self._gc_was_enabled = False
-        self._saved_switch_interval: Optional[float] = None
-        self._saved_affinity: Optional[Set[int]] = None
-        self._worker_cpus: Optional[Set[int]] = None
+        self._saved_switch_interval: float | None = None
+        self._saved_affinity: set[int] | None = None
+        self._worker_cpus: set[int] | None = None
 
         self._streams_lock = threading.Lock()
-        self._active_streams: Dict[str, Tuple[asyncio.AbstractEventLoop, "asyncio.Queue[TokenQueueItem]", InferenceRequest]] = {}
-        self._client_tasks: Set[asyncio.Task] = set()
-        self._client_writers: Set[asyncio.StreamWriter] = set()
+        self._active_streams: dict[
+            str,
+            tuple[
+                asyncio.AbstractEventLoop,
+                asyncio.Queue[TokenQueueItem],
+                InferenceRequest,
+            ],
+        ] = {}
+        self._client_tasks: set[asyncio.Task] = set()
+        self._client_writers: set[asyncio.StreamWriter] = set()
 
     @property
     def bound_port(self) -> int:
         assert self._server is not None and self._server.sockets
         return int(self._server.sockets[0].getsockname()[1])
 
-    def _notify_stream_sentinel(self, req_id: str, error_msg: Optional[str]) -> None:
+    def _notify_stream_sentinel(self, req_id: str, error_msg: str | None) -> None:
         with self._streams_lock:
             entry = self._active_streams.get(req_id)
         if entry is None:
             return
         loop, tq, req = entry
-        try:
-            loop.call_soon_threadsafe(tq.put_nowait, (None, True, req.matched_prefix_tokens, None, error_msg))
-        except RuntimeError:
-            pass
+        with contextlib.suppress(RuntimeError):
+            loop.call_soon_threadsafe(
+                tq.put_nowait, (None, True, req.matched_prefix_tokens, None, error_msg)
+            )
 
     def _notify_all_active_streams(self, error_msg: str) -> None:
         with self._streams_lock:
             entries = list(self._active_streams.values())
         for loop, tq, req in entries:
-            try:
-                loop.call_soon_threadsafe(tq.put_nowait, (None, True, req.matched_prefix_tokens, None, error_msg))
-            except RuntimeError:
-                pass
+            with contextlib.suppress(RuntimeError):
+                loop.call_soon_threadsafe(
+                    tq.put_nowait,
+                    (None, True, req.matched_prefix_tokens, None, error_msg),
+                )
 
     def _warmup_kernels_once(self) -> None:
         """
@@ -120,44 +129,85 @@ class AsyncSSEServingGateway:
 
         try:
             import torch
+
             from .paged_attention import triton_paged_attention_decode
 
             b0 = bm.allocate_block()
             assert b0 is not None
 
             max_seq = runner.cfg.max_seq_len
-            max_virt_blks = max(8, (min(768, max_seq) + bm.block_size - 1) // bm.block_size)
+            max_virt_blks = max(
+                8, (min(768, max_seq) + bm.block_size - 1) // bm.block_size
+            )
             bt_virt = [b0] * max_virt_blks
 
             # 0. 预先向 PyTorch CUDACachingAllocator 注入多档位缓存段（2MB~64MB），
             # 彻底消除运行期因首次跨档位分配触发 WSL2 /dev/dxg 同步 cudaMalloc 持锁停顿！
             if bm.device.type == "cuda":
                 _pool_warm = [
-                    torch.empty((mb * 1024 * 1024,), dtype=torch.uint8, device=bm.device)
+                    torch.empty(
+                        (mb * 1024 * 1024,), dtype=torch.uint8, device=bm.device
+                    )
                     for mb in (64, 32, 16, 8, 4, 2, 2)
                 ]
                 del _pool_warm
 
             # 1. 纯 Prefill 热路径：覆盖小/中/大 M (4, 33, 64, 128, 512, 768)
-            warm_m_set = sorted({min(m, max_seq) for m in (4, 33, 64, 128, 512, 768) if min(m, max_seq) >= 2})
+            warm_m_set = sorted(
+                {
+                    min(m, max_seq)
+                    for m in (4, 33, 64, 128, 512, 768)
+                    if min(m, max_seq) >= 2
+                }
+            )
             for wm in warm_m_set:
-                runner.execute_mixed_step([SequenceSliceMeta(f"_wp_{wm}", [0] * wm, 0, bt_virt, True)])
+                runner.execute_mixed_step(
+                    [SequenceSliceMeta(f"_wp_{wm}", [0] * wm, 0, bt_virt, True)]
+                )
 
             # 2. q_len=1 纯 Decode 快路径（单路与 4 路批量）
             if max_seq >= 2:
-                runner.execute_mixed_step([SequenceSliceMeta("_wd_1", [0], 1, bt_virt, True)])
-                runner.execute_mixed_step([SequenceSliceMeta(f"_wdb_{i}", [0], 1, bt_virt, True) for i in range(4)])
+                runner.execute_mixed_step(
+                    [SequenceSliceMeta("_wd_1", [0], 1, bt_virt, True)]
+                )
+                runner.execute_mixed_step(
+                    [
+                        SequenceSliceMeta(f"_wdb_{i}", [0], 1, bt_virt, True)
+                        for i in range(4)
+                    ]
+                )
 
             # 3. Prefill + Decode 混合步路径 + 随机核采样算子链 (topk / sort / cumsum / multinomial)
             if max_seq >= 8:
                 gen = torch.Generator(device=bm.device)
                 gen.manual_seed(7)
-                sp_stoch = SamplingParams(temperature=0.8, top_k=min(16, runner.cfg.vocab_size), top_p=0.9, seed=7)
+                sp_stoch = SamplingParams(
+                    temperature=0.8,
+                    top_k=min(16, runner.cfg.vocab_size),
+                    top_p=0.9,
+                    seed=7,
+                )
                 sp_plain = SamplingParams(temperature=0.8, top_k=-1, top_p=1.0, seed=7)
                 runner.execute_mixed_step(
                     [
-                        SequenceSliceMeta("_wmix_p", [0, 0, 0, 0], 0, bt_virt, True, sampling_params=sp_stoch, rng=gen),
-                        SequenceSliceMeta("_wmix_d", [0], 2, bt_virt, True, sampling_params=sp_plain, rng=gen),
+                        SequenceSliceMeta(
+                            "_wmix_p",
+                            [0, 0, 0, 0],
+                            0,
+                            bt_virt,
+                            True,
+                            sampling_params=sp_stoch,
+                            rng=gen,
+                        ),
+                        SequenceSliceMeta(
+                            "_wmix_d",
+                            [0],
+                            2,
+                            bt_virt,
+                            True,
+                            sampling_params=sp_plain,
+                            rng=gen,
+                        ),
                     ]
                 )
 
@@ -165,13 +215,29 @@ class AsyncSSEServingGateway:
                 self.tokenizer.decode([0])
 
             # 4. Split-KV NUM_SPLITS={1,2,4,8} 全分支
-            q_dummy = torch.zeros((1, runner.cfg.num_q_heads, runner.cfg.head_dim), dtype=bm.dtype, device=bm.device)
+            q_dummy = torch.zeros(
+                (1, runner.cfg.num_q_heads, runner.cfg.head_dim),
+                dtype=bm.dtype,
+                device=bm.device,
+            )
             k_pool = bm.gpu_kv_pool[0, 0]
             v_pool = bm.gpu_kv_pool[0, 1]
             for n_cols in (1, 2, 4, 8):
-                bt_t = torch.tensor([[b0] * n_cols], dtype=torch.int32, device=bm.device)
-                cl_t = torch.tensor([n_cols * bm.block_size], dtype=torch.int32, device=bm.device)
-                triton_paged_attention_decode(q_dummy, k_pool, v_pool, bt_t, cl_t, n_cols * bm.block_size, runner.scale)
+                bt_t = torch.tensor(
+                    [[b0] * n_cols], dtype=torch.int32, device=bm.device
+                )
+                cl_t = torch.tensor(
+                    [n_cols * bm.block_size], dtype=torch.int32, device=bm.device
+                )
+                triton_paged_attention_decode(
+                    q_dummy,
+                    k_pool,
+                    v_pool,
+                    bt_t,
+                    cl_t,
+                    n_cols * bm.block_size,
+                    runner.scale,
+                )
 
             if bm.device.type == "cuda":
                 torch.cuda.synchronize(bm.device)
@@ -219,7 +285,9 @@ class AsyncSSEServingGateway:
         )
         return self.bound_port
 
-    def _on_client_connected(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    def _on_client_connected(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
         self._client_writers.add(writer)
         task = asyncio.create_task(self._handle_client(reader, writer))
         self._client_tasks.add(task)
@@ -248,10 +316,8 @@ class AsyncSSEServingGateway:
                 task.cancel()
 
         for writer in writers_snapshot:
-            try:
+            with contextlib.suppress(Exception):
                 writer.close()
-            except Exception:
-                pass
 
         if self._client_tasks:
             await asyncio.wait(list(self._client_tasks), timeout=1.5)
@@ -259,17 +325,13 @@ class AsyncSSEServingGateway:
         for writer in writers_snapshot:
             tr = getattr(writer, "transport", None)
             if tr is not None:
-                try:
+                with contextlib.suppress(Exception):
                     tr.abort()
-                except Exception:
-                    pass
         self._client_writers.clear()
 
         if self._server is not None:
-            try:
+            with contextlib.suppress(Exception):
                 await asyncio.wait_for(self._server.wait_closed(), timeout=1.5)
-            except Exception:
-                pass
             self._server = None
 
         # 让出事件循环节拍使所有已 abort transport 的 _call_connection_lost 彻底关闭底层 socket fd，消除 ResourceWarning
@@ -284,10 +346,8 @@ class AsyncSSEServingGateway:
             self._worker_thread = None
 
         if self._saved_affinity is not None and hasattr(os, "sched_setaffinity"):
-            try:
+            with contextlib.suppress(Exception):
                 os.sched_setaffinity(0, self._saved_affinity)
-            except Exception:
-                pass
             self._saved_affinity = None
             self._worker_cpus = None
         if self._saved_switch_interval is not None:
@@ -316,7 +376,9 @@ class AsyncSSEServingGateway:
                     except Exception as add_exc:
                         req.state = RequestState.ABORTED
                         req.on_token_callback = None
-                        self._notify_stream_sentinel(req.req_id, f"Admission failed: {add_exc}")
+                        self._notify_stream_sentinel(
+                            req.req_id, f"Admission failed: {add_exc}"
+                        )
                 elif cmd == "ABORT":
                     self.scheduler.abort_request(str(arg))
                 elif cmd == "SYNC":
@@ -328,14 +390,14 @@ class AsyncSSEServingGateway:
                     arg.set()
                 elif cmd == "ADD" and isinstance(arg, InferenceRequest):
                     arg.state = RequestState.ABORTED
-                    self._notify_stream_sentinel(arg.req_id, f"Command error: {cmd_exc}")
+                    self._notify_stream_sentinel(
+                        arg.req_id, f"Command error: {cmd_exc}"
+                    )
 
     def _engine_worker_loop(self) -> None:
         if self._worker_cpus is not None and hasattr(os, "sched_setaffinity"):
-            try:
+            with contextlib.suppress(Exception):
                 os.sched_setaffinity(0, self._worker_cpus)
-            except Exception:
-                pass
         try:
             while self._running:
                 self._drain_commands()
@@ -367,7 +429,7 @@ class AsyncSSEServingGateway:
             self._notify_all_active_streams("Engine stopped")
 
     async def _send_json_response(
-        self, writer: asyncio.StreamWriter, status: str, obj: Dict[str, Any]
+        self, writer: asyncio.StreamWriter, status: str, obj: dict[str, Any]
     ) -> None:
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         writer.write(
@@ -377,7 +439,9 @@ class AsyncSSEServingGateway:
         )
         await asyncio.wait_for(writer.drain(), timeout=self.WRITE_TIMEOUT_S)
 
-    async def _send_json_error(self, writer: asyncio.StreamWriter, status: str, message: str) -> None:
+    async def _send_json_error(
+        self, writer: asyncio.StreamWriter, status: str, message: str
+    ) -> None:
         await self._send_json_response(writer, status, {"error": message})
 
     def _parse_and_validate_request(
@@ -397,7 +461,9 @@ class AsyncSSEServingGateway:
             sys_p = payload.get("system_prompt", "You are a helpful AI assistant.")
             if not isinstance(sys_p, str):
                 raise ValueError("system_prompt 必须为字符串")
-            prompt_tokens = self.tokenizer.encode_chat(payload["prompt"], system_prompt=sys_p)
+            prompt_tokens = self.tokenizer.encode_chat(
+                payload["prompt"], system_prompt=sys_p
+            )
         else:
             raw_pt = payload.get("prompt_tokens")
             if not isinstance(raw_pt, list) or len(raw_pt) == 0:
@@ -405,7 +471,9 @@ class AsyncSSEServingGateway:
             prompt_tokens = []
             for idx, item in enumerate(raw_pt):
                 if isinstance(item, bool) or not isinstance(item, int):
-                    raise ValueError(f"prompt_tokens[{idx}] 必须为整数，实际为: {item!r}")
+                    raise ValueError(
+                        f"prompt_tokens[{idx}] 必须为整数，实际为: {item!r}"
+                    )
                 prompt_tokens.append(item)
 
         raw_mnt = payload.get("max_new_tokens", 16)
@@ -431,17 +499,26 @@ class AsyncSSEServingGateway:
             seed=payload.get("seed", None),
         )
 
-        inf_req_holder: List[Optional[InferenceRequest]] = [None]
-        detokenizer = self.tokenizer.create_incremental_detokenizer() if self.tokenizer is not None else None
+        inf_req_holder: list[InferenceRequest | None] = [None]
+        detokenizer = (
+            self.tokenizer.create_incremental_detokenizer()
+            if self.tokenizer is not None
+            else None
+        )
 
         def _on_token(tok_id: int, is_done: bool) -> None:
             r_obj = inf_req_holder[0]
             matched_cnt = r_obj.matched_prefix_tokens if r_obj is not None else 0
-            text_delta = detokenizer.step(tok_id, is_done=is_done) if detokenizer is not None else None
-            try:
-                loop.call_soon_threadsafe(token_queue.put_nowait, (tok_id, is_done, matched_cnt, text_delta, None))
-            except RuntimeError:
-                pass
+            text_delta = (
+                detokenizer.step(tok_id, is_done=is_done)
+                if detokenizer is not None
+                else None
+            )
+            with contextlib.suppress(RuntimeError):
+                loop.call_soon_threadsafe(
+                    token_queue.put_nowait,
+                    (tok_id, is_done, matched_cnt, text_delta, None),
+                )
 
         inf_req = InferenceRequest(
             req_id=req_id,
@@ -458,17 +535,19 @@ class AsyncSSEServingGateway:
     async def _handle_client(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
-        inf_req: Optional[InferenceRequest] = None
+        inf_req: InferenceRequest | None = None
         stream_completed = False
         try:
-            raw_header = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout=self.READ_TIMEOUT_S)
+            raw_header = await asyncio.wait_for(
+                reader.readuntil(b"\r\n\r\n"), timeout=self.READ_TIMEOUT_S
+            )
             header_text = raw_header.decode("utf-8", errors="replace")
             lines = header_text.split("\r\n")
             parts = lines[0].split(" ")
             method = parts[0] if len(parts) > 0 else ""
             path = parts[1].split("?", 1)[0] if len(parts) > 1 else ""
 
-            headers: Dict[str, str] = {}
+            headers: dict[str, str] = {}
             for line in lines[1:]:
                 if ":" in line:
                     k, v = line.split(":", 1)
@@ -478,25 +557,35 @@ class AsyncSSEServingGateway:
             try:
                 content_len = int(raw_cl)
             except ValueError:
-                await self._send_json_error(writer, "400 Bad Request", f"Invalid Content-Length: {raw_cl!r}")
+                await self._send_json_error(
+                    writer, "400 Bad Request", f"Invalid Content-Length: {raw_cl!r}"
+                )
                 return
 
             if content_len < 0:
-                await self._send_json_error(writer, "400 Bad Request", "Negative Content-Length")
+                await self._send_json_error(
+                    writer, "400 Bad Request", "Negative Content-Length"
+                )
                 return
             if content_len > self.MAX_BODY_BYTES:
-                await self._send_json_error(writer, "413 Payload Too Large", "Content-Length exceeds limit")
+                await self._send_json_error(
+                    writer, "413 Payload Too Large", "Content-Length exceeds limit"
+                )
                 return
 
             body_bytes = (
-                await asyncio.wait_for(reader.readexactly(content_len), timeout=self.READ_TIMEOUT_S)
+                await asyncio.wait_for(
+                    reader.readexactly(content_len), timeout=self.READ_TIMEOUT_S
+                )
                 if content_len > 0
                 else b"{}"
             )
 
             # 轻量零阻塞健康探针接口
             if method == "GET" and path == "/health":
-                await self._send_json_response(writer, "200 OK", {"status": "ok", "running": self._running})
+                await self._send_json_response(
+                    writer, "200 OK", {"status": "ok", "running": self._running}
+                )
                 return
 
             if method != "POST" or path != "/v1/chat/completions":
@@ -508,19 +597,29 @@ class AsyncSSEServingGateway:
 
             try:
                 body_str = body_bytes.decode("utf-8")
-                payload = json.loads(body_str, parse_constant=_reject_nonfinite_json_constant)
+                payload = json.loads(
+                    body_str, parse_constant=_reject_nonfinite_json_constant
+                )
                 inf_req = self._parse_and_validate_request(payload, loop, token_queue)
-            except (UnicodeDecodeError, json.JSONDecodeError, ValueError, TypeError, OverflowError) as bad_err:
+            except (
+                UnicodeDecodeError,
+                json.JSONDecodeError,
+                ValueError,
+                TypeError,
+                OverflowError,
+            ) as bad_err:
                 await self._send_json_error(writer, "400 Bad Request", str(bad_err))
                 inf_req = None
                 return
 
             if not self._running:
-                await self._send_json_error(writer, "503 Service Unavailable", "Gateway is shutting down")
+                await self._send_json_error(
+                    writer, "503 Service Unavailable", "Gateway is shutting down"
+                )
                 inf_req = None
                 return
 
-            duplicate_rid: Optional[str] = None
+            duplicate_rid: str | None = None
             with self._streams_lock:
                 if inf_req.req_id in self._active_streams:
                     duplicate_rid = inf_req.req_id
@@ -549,18 +648,24 @@ class AsyncSSEServingGateway:
             await asyncio.wait_for(writer.drain(), timeout=self.WRITE_TIMEOUT_S)
 
             step_idx = 0
-            error_msg: Optional[str] = None
+            error_msg: str | None = None
             while True:
-                tok_id, is_done, matched_cnt, text_delta, error_msg = await token_queue.get()
+                (
+                    tok_id,
+                    is_done,
+                    matched_cnt,
+                    text_delta,
+                    error_msg,
+                ) = await token_queue.get()
                 if error_msg is not None or tok_id is None:
-                    err_frame = f"data: {json.dumps({'id': inf_req.req_id, 'error': error_msg or 'Aborted'}, ensure_ascii=False)}\n\n".encode("utf-8")
+                    err_frame = f"data: {json.dumps({'id': inf_req.req_id, 'error': error_msg or 'Aborted'}, ensure_ascii=False)}\n\n".encode()
                     writer.write(err_frame)
                     writer.write(b"data: [DONE]\n\n")
                     await asyncio.wait_for(writer.drain(), timeout=self.WRITE_TIMEOUT_S)
                     stream_completed = True
                     break
 
-                chunk_obj: Dict[str, Any] = {
+                chunk_obj: dict[str, Any] = {
                     "id": inf_req.req_id,
                     "index": step_idx,
                     "token_id": tok_id,
@@ -568,7 +673,9 @@ class AsyncSSEServingGateway:
                 }
                 if text_delta is not None:
                     chunk_obj["text"] = text_delta
-                sse_frame = f"data: {json.dumps(chunk_obj, ensure_ascii=False)}\n\n".encode("utf-8")
+                sse_frame = (
+                    f"data: {json.dumps(chunk_obj, ensure_ascii=False)}\n\n".encode()
+                )
                 writer.write(sse_frame)
                 await asyncio.wait_for(writer.drain(), timeout=self.WRITE_TIMEOUT_S)
                 step_idx += 1
@@ -603,14 +710,14 @@ class AsyncSSEServingGateway:
 
             try:
                 writer.close()
-                await asyncio.shield(asyncio.wait_for(writer.wait_closed(), timeout=0.5))
+                await asyncio.shield(
+                    asyncio.wait_for(writer.wait_closed(), timeout=0.5)
+                )
             except BaseException:
                 tr = getattr(writer, "transport", None)
                 if tr is not None:
-                    try:
+                    with contextlib.suppress(Exception):
                         tr.abort()
-                    except Exception:
-                        pass
             finally:
                 self._client_writers.discard(writer)
 
@@ -618,21 +725,21 @@ class AsyncSSEServingGateway:
 async def stream_chat_completion_client(
     host: str,
     port: int,
-    prompt_tokens: Optional[List[int]] = None,
-    prompt: Optional[str] = None,
-    system_prompt: Optional[str] = None,
+    prompt_tokens: list[int] | None = None,
+    prompt: str | None = None,
+    system_prompt: str | None = None,
     max_new_tokens: int = 8,
     ignore_eos: bool = False,
-    req_id: Optional[str] = None,
+    req_id: str | None = None,
     temperature: float = 0.0,
     top_p: float = 1.0,
     top_k: int = -1,
-    seed: Optional[int] = None,
-) -> AsyncIterator[Dict]:
+    seed: int | None = None,
+) -> AsyncIterator[dict]:
     """原生异步 SSE 客户端：支持 Token IDs / 真实文本 Prompt、核采样参数与服务端错误帧透传"""
     reader, writer = await asyncio.open_connection(host, port)
     try:
-        payload: Dict[str, Any] = {
+        payload: dict[str, Any] = {
             "max_new_tokens": max_new_tokens,
             "ignore_eos": ignore_eos,
             "temperature": temperature,
@@ -646,7 +753,9 @@ async def stream_chat_completion_client(
             if system_prompt is not None:
                 payload["system_prompt"] = system_prompt
         else:
-            payload["prompt_tokens"] = prompt_tokens if prompt_tokens is not None else [101, 102, 103, 104]
+            payload["prompt_tokens"] = (
+                prompt_tokens if prompt_tokens is not None else [101, 102, 103, 104]
+            )
 
         if req_id is not None:
             payload["req_id"] = req_id
@@ -683,7 +792,5 @@ async def stream_chat_completion_client(
             yield obj
     finally:
         writer.close()
-        try:
+        with contextlib.suppress(Exception):
             await writer.wait_closed()
-        except Exception:
-            pass

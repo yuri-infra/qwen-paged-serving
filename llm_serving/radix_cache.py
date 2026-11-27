@@ -14,10 +14,11 @@
 
 import heapq
 import time
-from typing import Dict, List, Optional, Tuple
+from typing import Optional
+
 from .block_manager import PagedBlockManager
 
-BlockKey = Tuple[int, ...]
+BlockKey = tuple[int, ...]
 
 
 class RadixTreeNode:
@@ -25,14 +26,14 @@ class RadixTreeNode:
 
     def __init__(
         self,
-        edge_tokens: List[int],
-        block_ids: List[int],
+        edge_tokens: list[int],
+        block_ids: list[int],
         parent: Optional["RadixTreeNode"] = None,
     ):
-        self.edge_tokens: List[int] = list(edge_tokens)
-        self.block_ids: List[int] = list(block_ids)
-        self.children: Dict[BlockKey, "RadixTreeNode"] = {}
-        self.parent: Optional["RadixTreeNode"] = parent
+        self.edge_tokens: list[int] = list(edge_tokens)
+        self.block_ids: list[int] = list(block_ids)
+        self.children: dict[BlockKey, RadixTreeNode] = {}
+        self.parent: RadixTreeNode | None = parent
         self.ref_counter: int = 0
         self.last_accessed_time: float = time.monotonic()
 
@@ -50,16 +51,16 @@ class RadixTree:
         self.root = RadixTreeNode(edge_tokens=[], block_ids=[], parent=None)
         self._cached_blocks_count: int = 0
         self._heap_seq: int = 0
-        self._leaf_heap: List[Tuple[float, int, RadixTreeNode]] = []
+        self._leaf_heap: list[tuple[float, int, RadixTreeNode]] = []
 
     @property
     def cached_blocks_count(self) -> int:
         return self._cached_blocks_count
 
-    def _make_block_key(self, tokens: List[int], offset: int = 0) -> BlockKey:
+    def _make_block_key(self, tokens: list[int], offset: int = 0) -> BlockKey:
         return tuple(tokens[offset : offset + self.block_size])
 
-    def _push_if_evictable_leaf(self, node: Optional[RadixTreeNode]) -> None:
+    def _push_if_evictable_leaf(self, node: RadixTreeNode | None) -> None:
         if (
             node is not None
             and node is not self.root
@@ -68,16 +69,18 @@ class RadixTree:
             and node.ref_counter == 0
         ):
             self._heap_seq += 1
-            heapq.heappush(self._leaf_heap, (node.last_accessed_time, self._heap_seq, node))
+            heapq.heappush(
+                self._leaf_heap, (node.last_accessed_time, self._heap_seq, node)
+            )
 
-    def lock_ref(self, node: Optional[RadixTreeNode]) -> None:
+    def lock_ref(self, node: RadixTreeNode | None) -> None:
         """沿祖先链向上递增引用计数，锁定该前缀路径上的全部物理块不被 LRU 驱逐"""
         curr = node
         while curr is not None and curr is not self.root:
             curr.ref_counter += 1
             curr = curr.parent
 
-    def unlock_ref(self, node: Optional[RadixTreeNode]) -> None:
+    def unlock_ref(self, node: RadixTreeNode | None) -> None:
         """沿祖先链递减引用计数；若某叶子节点引用归零，立即推入最小淘汰堆"""
         curr = node
         while curr is not None and curr is not self.root:
@@ -87,8 +90,8 @@ class RadixTree:
                 self._push_if_evictable_leaf(curr)
             curr = curr.parent
 
-    def _chain_from_root(self, node: Optional[RadixTreeNode]) -> List[RadixTreeNode]:
-        chain: List[RadixTreeNode] = []
+    def _chain_from_root(self, node: RadixTreeNode | None) -> list[RadixTreeNode]:
+        chain: list[RadixTreeNode] = []
         curr = node
         while curr is not None and curr is not self.root:
             chain.append(curr)
@@ -98,9 +101,9 @@ class RadixTree:
 
     def downgrade_lock_to_prefix_blocks(
         self,
-        locked_node: Optional[RadixTreeNode],
+        locked_node: RadixTreeNode | None,
         keep_blocks: int,
-    ) -> Optional[RadixTreeNode]:
+    ) -> RadixTreeNode | None:
         """
         当请求对第 `keep_blocks` 个物理块触发写时复制（CoW）脱钩后，
         将原本锁定在 `locked_node` 上的引用锁精确降级至前 `keep_blocks` 个共享块（必要时分裂边），
@@ -130,7 +133,9 @@ class RadixTree:
             if acc + n_len > keep_blocks:
                 split_cnt = keep_blocks - acc
                 ekey = self._make_block_key(n.edge_tokens, 0)
-                split_node = self._split_child_at_block_boundary(parent, ekey, n, split_cnt)
+                split_node = self._split_child_at_block_boundary(
+                    parent, ekey, n, split_cnt
+                )
                 self._push_if_evictable_leaf(n)
                 self.lock_ref(split_node)
                 return split_node
@@ -141,8 +146,8 @@ class RadixTree:
 
     def count_matching_blocks_on_path(
         self,
-        target_node: Optional[RadixTreeNode],
-        block_table: List[int],
+        target_node: RadixTreeNode | None,
+        block_table: list[int],
     ) -> int:
         """统计 `root -> target_node` 路径上与请求当前 `block_table` 实际物理块 ID 一致的前缀块数"""
         if target_node is None or target_node is self.root:
@@ -157,15 +162,17 @@ class RadixTree:
                     return matched
         return matched
 
-    def match_prefix(self, tokens: List[int]) -> Tuple[List[int], List[int], RadixTreeNode]:
+    def match_prefix(
+        self, tokens: list[int]
+    ) -> tuple[list[int], list[int], RadixTreeNode]:
         """检索与输入 tokens 重合的最长整块对齐前缀（必要时在整块边界原位分裂）"""
         aligned_limit = (len(tokens) // self.block_size) * self.block_size
         if aligned_limit == 0:
             return [], [], self.root
 
         curr = self.root
-        matched_tokens: List[int] = []
-        matched_blocks: List[int] = []
+        matched_tokens: list[int] = []
+        matched_blocks: list[int] = []
         idx = 0
         now = time.monotonic()
 
@@ -195,7 +202,9 @@ class RadixTree:
                 curr = child
                 idx += len(edge)
             else:
-                split_node = self._split_child_at_block_boundary(curr, bkey, child, matched_blk_cnt)
+                split_node = self._split_child_at_block_boundary(
+                    curr, bkey, child, matched_blk_cnt
+                )
                 split_node.last_accessed_time = now
                 matched_tokens.extend(split_node.edge_tokens)
                 matched_blocks.extend(split_node.block_ids)
@@ -232,7 +241,7 @@ class RadixTree:
         parent.children[edge_key] = split_node
         return split_node
 
-    def insert_sequence(self, tokens: List[int], block_ids: List[int]) -> RadixTreeNode:
+    def insert_sequence(self, tokens: list[int], block_ids: list[int]) -> RadixTreeNode:
         """将已完成 Prefill 计算的整块对齐序列注册进 RadixTree，并将新叶子推入最小堆"""
         num_full_blocks = len(tokens) // self.block_size
         if num_full_blocks == 0:
@@ -299,7 +308,9 @@ class RadixTree:
                             self.block_manager.add_ref(new_bid)
                             self.block_manager.free_block(old_bid)
                             child.block_ids[k] = new_bid
-                split_node = self._split_child_at_block_boundary(curr, bkey, child, matched_blk_cnt)
+                split_node = self._split_child_at_block_boundary(
+                    curr, bkey, child, matched_blk_cnt
+                )
                 split_node.last_accessed_time = now
                 self._push_if_evictable_leaf(child)
                 curr = split_node
@@ -334,7 +345,7 @@ class RadixTree:
 
         freed_blocks = 0
         while freed_blocks < num_blocks_to_free:
-            victim: Optional[RadixTreeNode] = None
+            victim: RadixTreeNode | None = None
             while self._leaf_heap:
                 ts, _, cand = heapq.heappop(self._leaf_heap)
                 if cand.parent is None or not cand.is_leaf or cand.ref_counter > 0:

@@ -3,7 +3,6 @@
 (Triton PagedAttention + Ragged RoPE + `fused-cuda-triton-inductor` 原生 `.cu` FusedAddRMSNorm/SwiGLU 联动 + Top-K/Top-P 采样 + 细粒度 GIL 让出)
 """
 
-from dataclasses import dataclass
 import glob
 import json
 import math
@@ -11,7 +10,7 @@ import os
 import sys
 import threading
 import time
-from typing import Dict, List, Optional, Tuple, Union
+from dataclasses import dataclass
 
 # 禁用 HuggingFace Rust tokenizers 默认的 rayon 多线程派生，防止与 asyncio/GPU 工作线程争抢 CPU 核引发调度抖动
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
@@ -22,10 +21,10 @@ import torch.nn.functional as F
 
 from .block_manager import PagedBlockManager
 from .paged_attention import (
-    triton_ragged_rope_inplace,
-    triton_reshape_and_cache_kv,
     triton_paged_attention_decode,
     triton_paged_chunked_prefill_attention,
+    triton_ragged_rope_inplace,
+    triton_reshape_and_cache_kv,
 )
 
 # 自动挂载 fused-cuda-triton-inductor 的原生 CUDA C++ (.cu) RMSNorm 扩展与 Triton SwiGLU 算子（跨仓库协同加速）
@@ -35,7 +34,9 @@ _FUSED_OPS_CANDIDATES = [
     os.path.join(_SIBLING_DIR, "fused-cuda-triton-inductor"),
     os.path.join(_SIBLING_DIR, "project_3_triton_compiler"),
 ]
-_P3_ROOT = next((os.path.abspath(p) for p in _FUSED_OPS_CANDIDATES if p and os.path.isdir(p)), "")
+_P3_ROOT = next(
+    (os.path.abspath(p) for p in _FUSED_OPS_CANDIDATES if p and os.path.isdir(p)), ""
+)
 _HAS_P3_FUSED_OPS = False
 try:
     if _P3_ROOT and _P3_ROOT not in sys.path:
@@ -45,6 +46,7 @@ try:
         cuda_rmsnorm as _p3_cuda_rmsnorm,
         triton_fused_swiglu as _p3_triton_swiglu,
     )
+
     _HAS_P3_FUSED_OPS = True
 except Exception:
     _HAS_P3_FUSED_OPS = False
@@ -53,13 +55,16 @@ except Exception:
 @dataclass
 class SamplingParams:
     """支持确定性贪心 (`temperature=0.0`) 与随机核采样 (`temperature > 0`, `top_k`, `top_p`)，严防 NaN/Inf 非有限浮点输入"""
+
     temperature: float = 0.0
     top_p: float = 1.0
     top_k: int = -1
-    seed: Optional[int] = None
+    seed: int | None = None
 
     def __post_init__(self) -> None:
-        if isinstance(self.temperature, bool) or not isinstance(self.temperature, (int, float)):
+        if isinstance(self.temperature, bool) or not isinstance(
+            self.temperature, (int, float)
+        ):
             raise ValueError(f"temperature 必须为有限实数: {self.temperature!r}")
         self.temperature = float(self.temperature)
         if not math.isfinite(self.temperature) or self.temperature < 0.0:
@@ -69,7 +74,9 @@ class SamplingParams:
             raise ValueError(f"top_p 必须为有限实数: {self.top_p!r}")
         self.top_p = float(self.top_p)
         if not math.isfinite(self.top_p) or not (0.0 < self.top_p <= 1.0):
-            raise ValueError(f"top_p 必须为 (0.0, 1.0] 区间内的有限实数: {self.top_p!r}")
+            raise ValueError(
+                f"top_p 必须为 (0.0, 1.0] 区间内的有限实数: {self.top_p!r}"
+            )
 
         if isinstance(self.top_k, bool) or not isinstance(self.top_k, int):
             raise ValueError(f"top_k 必须为整数: {self.top_k!r}")
@@ -90,7 +97,7 @@ class SamplingParams:
 def sample_token_from_logits(
     logits_1d: torch.Tensor,
     params: SamplingParams,
-    generator: Optional[torch.Generator] = None,
+    generator: torch.Generator | None = None,
 ) -> int:
     """对单条请求末尾 `[vocab_size]` Logits 执行贪心或 Temperature / Top-K / Top-P 采样"""
     if params.is_greedy:
@@ -101,7 +108,9 @@ def sample_token_from_logits(
     if params.top_k > 0 and params.top_k < scaled.shape[-1]:
         topk_vals, _ = torch.topk(scaled, params.top_k)
         kth_val = topk_vals[-1]
-        scaled = torch.where(scaled < kth_val, torch.full_like(scaled, -float("inf")), scaled)
+        scaled = torch.where(
+            scaled < kth_val, torch.full_like(scaled, -float("inf")), scaled
+        )
 
     if params.top_p < 1.0:
         sorted_logits, sorted_indices = torch.sort(scaled, descending=True)
@@ -109,7 +118,9 @@ def sample_token_from_logits(
         cum_probs = torch.cumsum(probs_sorted, dim=-1)
         remove_mask = (cum_probs - probs_sorted) >= params.top_p
         remove_mask[0] = False
-        sorted_logits = torch.where(remove_mask, torch.full_like(sorted_logits, -float("inf")), sorted_logits)
+        sorted_logits = torch.where(
+            remove_mask, torch.full_like(sorted_logits, -float("inf")), sorted_logits
+        )
         final_probs = F.softmax(sorted_logits, dim=-1)
         sampled_pos = torch.multinomial(final_probs, num_samples=1, generator=generator)
         return int(sorted_indices[sampled_pos].item())
@@ -174,18 +185,24 @@ class _GQATransformerLayer(nn.Module):
         self.o_proj = nn.Linear(q_dim, cfg.hidden_dim, bias=False)
 
         self.ffn_norm_weight = nn.Parameter(torch.ones(cfg.hidden_dim))
-        self.gate_up_proj = nn.Linear(cfg.hidden_dim, 2 * cfg.intermediate_dim, bias=False)
+        self.gate_up_proj = nn.Linear(
+            cfg.hidden_dim, 2 * cfg.intermediate_dim, bias=False
+        )
         self.down_proj = nn.Linear(cfg.intermediate_dim, cfg.hidden_dim, bias=False)
 
 
 class CausalLMWeights(nn.Module):
     """共享底层 Causal Transformer 权重与预计算 FP32 RoPE 频率表"""
 
-    def __init__(self, cfg: ModelConfig, device: torch.device, dtype: torch.dtype = torch.float16):
+    def __init__(
+        self, cfg: ModelConfig, device: torch.device, dtype: torch.dtype = torch.float16
+    ):
         super().__init__()
         self.cfg = cfg
         self.embed = nn.Embedding(cfg.vocab_size, cfg.hidden_dim)
-        self.layers = nn.ModuleList([_GQATransformerLayer(cfg) for _ in range(cfg.num_layers)])
+        self.layers = nn.ModuleList(
+            [_GQATransformerLayer(cfg) for _ in range(cfg.num_layers)]
+        )
         self.final_norm_weight = nn.Parameter(torch.ones(cfg.hidden_dim))
         self.lm_head = nn.Linear(cfg.hidden_dim, cfg.vocab_size, bias=False)
         if cfg.tie_word_embeddings:
@@ -194,7 +211,11 @@ class CausalLMWeights(nn.Module):
         self.to(device=device, dtype=dtype)
 
         inv_freq = 1.0 / (
-            cfg.rope_theta ** (torch.arange(0, cfg.head_dim, 2, dtype=torch.float32, device=device) / cfg.head_dim)
+            cfg.rope_theta
+            ** (
+                torch.arange(0, cfg.head_dim, 2, dtype=torch.float32, device=device)
+                / cfg.head_dim
+            )
         )
         t = torch.arange(cfg.max_seq_len, dtype=torch.float32, device=device)
         freqs = torch.outer(t, inv_freq)
@@ -206,24 +227,36 @@ class CausalLMWeights(nn.Module):
     @classmethod
     def from_qwen2_pretrained(
         cls,
-        snapshot_dir: Optional[str] = None,
-        device: torch.device = torch.device("cuda:0"),
-        dtype: Optional[torch.dtype] = None,
+        snapshot_dir: str | None = None,
+        device: torch.device | None = None,
+        dtype: torch.dtype | None = None,
         max_seq_len: int = 4096,
     ) -> "CausalLMWeights":
+        if device is None:
+            device = torch.device("cuda:0")
         if snapshot_dir is None:
             candidates = sorted(
-                glob.glob(os.path.expanduser("~/.cache/huggingface/hub/models--Qwen--Qwen2.5-0.5B-Instruct/snapshots/*"))
+                glob.glob(
+                    os.path.expanduser(
+                        "~/.cache/huggingface/hub/models--Qwen--Qwen2.5-0.5B-Instruct/snapshots/*"
+                    )
+                )
             )
             if not candidates:
-                raise FileNotFoundError("未在 ~/.cache/huggingface/hub 下找到 Qwen2.5-0.5B-Instruct 缓存目录")
+                raise FileNotFoundError(
+                    "未在 ~/.cache/huggingface/hub 下找到 Qwen2.5-0.5B-Instruct 缓存目录"
+                )
             snapshot_dir = candidates[-1]
 
-        with open(os.path.join(snapshot_dir, "config.json"), "r", encoding="utf-8") as f:
+        with open(os.path.join(snapshot_dir, "config.json"), encoding="utf-8") as f:
             raw_cfg = json.load(f)
 
         if dtype is None:
-            dtype = torch.bfloat16 if raw_cfg.get("torch_dtype") == "bfloat16" else torch.float16
+            dtype = (
+                torch.bfloat16
+                if raw_cfg.get("torch_dtype") == "bfloat16"
+                else torch.float16
+            )
 
         hidden_dim = int(raw_cfg["hidden_size"])
         num_q_heads = int(raw_cfg["num_attention_heads"])
@@ -235,7 +268,9 @@ class CausalLMWeights(nn.Module):
             num_q_heads=num_q_heads,
             num_kv_heads=int(raw_cfg["num_key_value_heads"]),
             head_dim=hidden_dim // num_q_heads,
-            max_seq_len=min(max_seq_len, int(raw_cfg.get("max_position_embeddings", 32768))),
+            max_seq_len=min(
+                max_seq_len, int(raw_cfg.get("max_position_embeddings", 32768))
+            ),
             eps=float(raw_cfg.get("rms_norm_eps", 1e-6)),
             rope_theta=float(raw_cfg.get("rope_theta", 1000000.0)),
             qkv_bias=True,
@@ -253,7 +288,9 @@ class CausalLMWeights(nn.Module):
             for idx in range(cfg.num_layers):
                 pfx = f"model.layers.{idx}."
                 layer = model.layers[idx]
-                layer.attn_norm_weight.copy_(sd[pfx + "input_layernorm.weight"].to(dtype))
+                layer.attn_norm_weight.copy_(
+                    sd[pfx + "input_layernorm.weight"].to(dtype)
+                )
                 layer.q_proj.weight.copy_(sd[pfx + "self_attn.q_proj.weight"].to(dtype))
                 layer.q_proj.bias.copy_(sd[pfx + "self_attn.q_proj.bias"].to(dtype))
                 layer.k_proj.weight.copy_(sd[pfx + "self_attn.k_proj.weight"].to(dtype))
@@ -262,7 +299,9 @@ class CausalLMWeights(nn.Module):
                 layer.v_proj.bias.copy_(sd[pfx + "self_attn.v_proj.bias"].to(dtype))
                 layer.o_proj.weight.copy_(sd[pfx + "self_attn.o_proj.weight"].to(dtype))
 
-                layer.ffn_norm_weight.copy_(sd[pfx + "post_attention_layernorm.weight"].to(dtype))
+                layer.ffn_norm_weight.copy_(
+                    sd[pfx + "post_attention_layernorm.weight"].to(dtype)
+                )
                 gate_w = sd[pfx + "mlp.gate_proj.weight"].to(dtype)
                 up_w = sd[pfx + "mlp.up_proj.weight"].to(dtype)
                 layer.gate_up_proj.weight.copy_(torch.cat([gate_w, up_w], dim=0))
@@ -284,7 +323,7 @@ class IncrementalDetokenizer:
 
     def __init__(self, tokenizer: "Qwen2ChatTokenizer"):
         self._tokenizer = tokenizer
-        self._token_ids: List[int] = []
+        self._token_ids: list[int] = []
         self._emitted_text: str = ""
 
     def step(self, token_id: int, is_done: bool = False) -> str:
@@ -301,20 +340,27 @@ class IncrementalDetokenizer:
 class Qwen2ChatTokenizer:
     """封装本地 `tokenizer.json`，提供 ChatML 模板编码、整句解码与流式 UTF-8 安全增量解码器"""
 
-    def __init__(self, snapshot_dir: Optional[str] = None):
+    def __init__(self, snapshot_dir: str | None = None):
         if snapshot_dir is None:
             candidates = sorted(
-                glob.glob(os.path.expanduser("~/.cache/huggingface/hub/models--Qwen--Qwen2.5-0.5B-Instruct/snapshots/*"))
+                glob.glob(
+                    os.path.expanduser(
+                        "~/.cache/huggingface/hub/models--Qwen--Qwen2.5-0.5B-Instruct/snapshots/*"
+                    )
+                )
             )
             if not candidates:
                 raise FileNotFoundError("未找到本地 Qwen2.5-0.5B-Instruct 缓存目录")
             snapshot_dir = candidates[-1]
 
         from tokenizers import Tokenizer
+
         self._tok = Tokenizer.from_file(os.path.join(snapshot_dir, "tokenizer.json"))
         self.eos_token_id = 151645
 
-    def encode_chat(self, user_prompt: str, system_prompt: str = "You are a helpful AI assistant.") -> List[int]:
+    def encode_chat(
+        self, user_prompt: str, system_prompt: str = "You are a helpful AI assistant."
+    ) -> list[int]:
         text = (
             f"<|im_start|>system\n{system_prompt}<|im_end|>\n"
             f"<|im_start|>user\n{user_prompt}<|im_end|>\n"
@@ -322,10 +368,10 @@ class Qwen2ChatTokenizer:
         )
         return list(self._tok.encode(text).ids)
 
-    def encode_raw(self, text: str) -> List[int]:
+    def encode_raw(self, text: str) -> list[int]:
         return list(self._tok.encode(text).ids)
 
-    def decode(self, token_ids: List[int]) -> str:
+    def decode(self, token_ids: list[int]) -> str:
         return self._tok.decode(token_ids, skip_special_tokens=True)
 
     def create_incremental_detokenizer(self) -> IncrementalDetokenizer:
@@ -335,13 +381,14 @@ class Qwen2ChatTokenizer:
 @dataclass
 class SequenceSliceMeta:
     """描述本轮混合 Batch 中单个请求的计算切片元数据"""
+
     req_id: str
-    input_tokens: List[int]
+    input_tokens: list[int]
     start_pos: int
-    block_table: List[int]
+    block_table: list[int]
     need_next_token: bool
-    sampling_params: Optional[SamplingParams] = None
-    rng: Optional[torch.Generator] = None
+    sampling_params: SamplingParams | None = None
+    rng: torch.Generator | None = None
 
 
 class PagedTransformerRunner:
@@ -363,22 +410,24 @@ class PagedTransformerRunner:
         self.dtype = block_manager.dtype
         self.block_size = block_manager.block_size
         self.scale = 1.0 / math.sqrt(self.cfg.head_dim)
-        self.use_fused_ops = bool(use_fused_ops and _HAS_P3_FUSED_OPS and self.device.type == "cuda")
+        self.use_fused_ops = bool(
+            use_fused_ops and _HAS_P3_FUSED_OPS and self.device.type == "cuda"
+        )
 
-    def _prepare_batch_tensors(self, batch_meta: List[SequenceSliceMeta]):
-        flat_tokens: List[int] = []
-        flat_positions: List[int] = []
-        flat_slots: List[int] = []
-        seq_q_ranges: List[Tuple[int, int]] = []
+    def _prepare_batch_tensors(self, batch_meta: list[SequenceSliceMeta]):
+        flat_tokens: list[int] = []
+        flat_positions: list[int] = []
+        flat_slots: list[int] = []
+        seq_q_ranges: list[tuple[int, int]] = []
 
-        dec_token_rows: List[int] = []
-        dec_ctx_lens: List[int] = []
-        dec_bts: List[List[int]] = []
+        dec_token_rows: list[int] = []
+        dec_ctx_lens: list[int] = []
+        dec_bts: list[list[int]] = []
 
-        pref_token_indices: List[int] = []
-        pref_cu_q: List[int] = [0]
-        pref_start_pos: List[int] = []
-        pref_bts: List[List[int]] = []
+        pref_token_indices: list[int] = []
+        pref_cu_q: list[int] = [0]
+        pref_start_pos: list[int] = []
+        pref_bts: list[list[int]] = []
         max_pref_q = 0
 
         cursor = 0
@@ -403,7 +452,7 @@ class PagedTransformerRunner:
                 off_end = min(bs, off_start + (end_pos - cur_p))
                 base_slot = meta.block_table[blk_idx] * bs
                 flat_slots.extend(range(base_slot + off_start, base_slot + off_end))
-                cur_p += (off_end - off_start)
+                cur_p += off_end - off_start
 
             total_kv = meta.start_pos + q_len
             used_blks = (total_kv + bs - 1) // bs
@@ -472,25 +521,44 @@ class PagedTransformerRunner:
                 q_all, k_pool, v_pool, cu_q, pref_st, pref_bt, max_pref_q, self.scale
             )
 
-        attn_out_buf = torch.empty((total_tokens, self.cfg.num_q_heads, self.cfg.head_dim), dtype=self.dtype, device=self.device)
+        attn_out_buf = torch.empty(
+            (total_tokens, self.cfg.num_q_heads, self.cfg.head_dim),
+            dtype=self.dtype,
+            device=self.device,
+        )
         if dec_pack is not None:
             dec_rows, dec_bt, dec_ctx_lens, max_dec_kv = dec_pack
             o_dec = triton_paged_attention_decode(
-                q_all.index_select(0, dec_rows), k_pool, v_pool, dec_bt, dec_ctx_lens, max_dec_kv, self.scale
+                q_all.index_select(0, dec_rows),
+                k_pool,
+                v_pool,
+                dec_bt,
+                dec_ctx_lens,
+                max_dec_kv,
+                self.scale,
             )
             attn_out_buf.index_copy_(0, dec_rows, o_dec)
         if pref_pack is not None:
             pref_rows, cu_q, pref_st, pref_bt, max_pref_q = pref_pack
             o_pref = triton_paged_chunked_prefill_attention(
-                q_all.index_select(0, pref_rows), k_pool, v_pool, cu_q, pref_st, pref_bt, max_pref_q, self.scale
+                q_all.index_select(0, pref_rows),
+                k_pool,
+                v_pool,
+                cu_q,
+                pref_st,
+                pref_bt,
+                max_pref_q,
+                self.scale,
             )
             attn_out_buf.index_copy_(0, pref_rows, o_pref)
         return attn_out_buf
 
     @torch.inference_mode()
-    def _forward_ragged_hidden(self, batch_meta: List[SequenceSliceMeta]):
+    def _forward_ragged_hidden(self, batch_meta: list[SequenceSliceMeta]):
         is_bg_worker = threading.current_thread() is not threading.main_thread()
-        token_t, pos_t, slot_t, seq_q_ranges, dec_pack, pref_pack = self._prepare_batch_tensors(batch_meta)
+        token_t, pos_t, slot_t, seq_q_ranges, dec_pack, pref_pack = (
+            self._prepare_batch_tensors(batch_meta)
+        )
         if is_bg_worker:
             time.sleep(0.0001)
         total_tokens = token_t.shape[0]
@@ -504,13 +572,15 @@ class PagedTransformerRunner:
         sin_c = self.weights.sin_cache
 
         if self.use_fused_ops:
-            residual: Optional[torch.Tensor] = None
+            residual: torch.Tensor | None = None
             for layer_idx, layer in enumerate(self.weights.layers):
                 if residual is None:
                     residual = hidden
                     normed = _p3_cuda_rmsnorm(hidden, layer.attn_norm_weight, eps)
                 else:
-                    normed, residual = _p3_cuda_fused_add_rmsnorm(hidden, residual, layer.attn_norm_weight, eps)
+                    normed, residual = _p3_cuda_fused_add_rmsnorm(
+                        hidden, residual, layer.attn_norm_weight, eps
+                    )
 
                 q_all = layer.q_proj(normed).view(total_tokens, Hq, Dh)
                 k_new = layer.k_proj(normed).view(total_tokens, Hkv, Dh)
@@ -522,10 +592,14 @@ class PagedTransformerRunner:
                 v_pool = self.bm.gpu_kv_pool[layer_idx, 1]
                 triton_reshape_and_cache_kv(k_new, v_new, k_pool, v_pool, slot_t)
 
-                attn_out_buf = self._dispatch_paged_attention(q_all, k_pool, v_pool, total_tokens, dec_pack, pref_pack)
+                attn_out_buf = self._dispatch_paged_attention(
+                    q_all, k_pool, v_pool, total_tokens, dec_pack, pref_pack
+                )
 
                 attn_proj = layer.o_proj(attn_out_buf.view(total_tokens, Hq * Dh))
-                ffn_normed, residual = _p3_cuda_fused_add_rmsnorm(attn_proj, residual, layer.ffn_norm_weight, eps)
+                ffn_normed, residual = _p3_cuda_fused_add_rmsnorm(
+                    attn_proj, residual, layer.ffn_norm_weight, eps
+                )
                 mlp_act = _p3_triton_swiglu(layer.gate_up_proj(ffn_normed))
                 hidden = layer.down_proj(mlp_act)
                 if is_bg_worker:
@@ -551,7 +625,9 @@ class PagedTransformerRunner:
             v_pool = self.bm.gpu_kv_pool[layer_idx, 1]
             triton_reshape_and_cache_kv(k_new, v_new, k_pool, v_pool, slot_t)
 
-            attn_out_buf = self._dispatch_paged_attention(q_all, k_pool, v_pool, total_tokens, dec_pack, pref_pack)
+            attn_out_buf = self._dispatch_paged_attention(
+                q_all, k_pool, v_pool, total_tokens, dec_pack, pref_pack
+            )
 
             hidden = res_e + layer.o_proj(attn_out_buf.view(total_tokens, Hq * Dh))
             ffn_res = hidden
@@ -566,20 +642,23 @@ class PagedTransformerRunner:
         return (hidden, None), seq_q_ranges
 
     @torch.inference_mode()
-    def execute_mixed_step(self, batch_meta: List[SequenceSliceMeta]) -> Dict[str, int]:
+    def execute_mixed_step(self, batch_meta: list[SequenceSliceMeta]) -> dict[str, int]:
         if not batch_meta:
             return {}
 
         (hidden, residual), seq_q_ranges = self._forward_ragged_hidden(batch_meta)
 
-        sample_indices: List[int] = []
-        sample_metas: List[SequenceSliceMeta] = []
+        sample_indices: list[int] = []
+        sample_metas: list[SequenceSliceMeta] = []
         all_greedy = True
-        for meta, (_, q_end) in zip(batch_meta, seq_q_ranges):
+        for meta, (_, q_end) in zip(batch_meta, seq_q_ranges, strict=True):
             if meta.need_next_token:
                 sample_indices.append(q_end - 1)
                 sample_metas.append(meta)
-                if meta.sampling_params is not None and not meta.sampling_params.is_greedy:
+                if (
+                    meta.sampling_params is not None
+                    and not meta.sampling_params.is_greedy
+                ):
                     all_greedy = False
 
         if not sample_indices:
@@ -589,9 +668,13 @@ class PagedTransformerRunner:
         sub_h = hidden.index_select(0, idx_t)
         if residual is not None:
             sub_r = residual.index_select(0, idx_t)
-            last_hidden, _ = _p3_cuda_fused_add_rmsnorm(sub_h, sub_r, self.weights.final_norm_weight, self.cfg.eps)
+            last_hidden, _ = _p3_cuda_fused_add_rmsnorm(
+                sub_h, sub_r, self.weights.final_norm_weight, self.cfg.eps
+            )
         else:
-            last_hidden = _qwen2_rmsnorm(sub_h, self.weights.final_norm_weight, self.cfg.eps)
+            last_hidden = _qwen2_rmsnorm(
+                sub_h, self.weights.final_norm_weight, self.cfg.eps
+            )
 
         logits = self.weights.lm_head(last_hidden)
         is_bg = threading.current_thread() is not threading.main_thread()
@@ -601,11 +684,17 @@ class PagedTransformerRunner:
 
         if all_greedy:
             next_tokens = torch.argmax(logits, dim=-1).tolist()
-            return {m.req_id: tok for m, tok in zip(sample_metas, next_tokens)}
+            return {
+                m.req_id: tok for m, tok in zip(sample_metas, next_tokens, strict=True)
+            }
 
-        out_map: Dict[str, int] = {}
+        out_map: dict[str, int] = {}
         for row_i, meta in enumerate(sample_metas):
-            sp = meta.sampling_params if meta.sampling_params is not None else SamplingParams()
+            sp = (
+                meta.sampling_params
+                if meta.sampling_params is not None
+                else SamplingParams()
+            )
             out_map[meta.req_id] = sample_token_from_logits(logits[row_i], sp, meta.rng)
             if is_bg:
                 time.sleep(0.00005)
@@ -618,16 +707,18 @@ class PagedTransformerRunner:
         sub_h = hidden[q_end - 1 : q_end]
         if residual is not None:
             sub_r = residual[q_end - 1 : q_end]
-            last_h, _ = _p3_cuda_fused_add_rmsnorm(sub_h, sub_r, self.weights.final_norm_weight, self.cfg.eps)
+            last_h, _ = _p3_cuda_fused_add_rmsnorm(
+                sub_h, sub_r, self.weights.final_norm_weight, self.cfg.eps
+            )
         else:
             last_h = _qwen2_rmsnorm(sub_h, self.weights.final_norm_weight, self.cfg.eps)
         return self.weights.lm_head(last_h)
 
 
-DecodeBatchItem = Union[
-    Tuple[str, int, int],
-    Tuple[str, int, int, Optional[SamplingParams], Optional[torch.Generator]],
-]
+DecodeBatchItem = (
+    tuple[str, int, int]
+    | tuple[str, int, int, SamplingParams | None, torch.Generator | None]
+)
 
 
 class MonolithicBaselineRunner:
@@ -659,9 +750,9 @@ class MonolithicBaselineRunner:
             device=self.device,
         )
         self.free_slots = list(range(max_batch_slots - 1, -1, -1))
-        self.req_slot_map: Dict[str, int] = {}
+        self.req_slot_map: dict[str, int] = {}
 
-    def alloc_slot(self, req_id: str) -> Optional[int]:
+    def alloc_slot(self, req_id: str) -> int | None:
         if not self.free_slots:
             return None
         slot = self.free_slots.pop()
@@ -673,7 +764,7 @@ class MonolithicBaselineRunner:
         if slot is not None:
             self.free_slots.append(slot)
 
-    def compute_contiguous_fragmentation(self, active_seq_lens: List[int]) -> float:
+    def compute_contiguous_fragmentation(self, active_seq_lens: list[int]) -> float:
         if not active_seq_lens:
             return 0.0
         reserved = len(active_seq_lens) * self.max_seq_len
@@ -681,7 +772,7 @@ class MonolithicBaselineRunner:
         return (reserved - used) / reserved
 
     @torch.inference_mode()
-    def forward_full_prompt_logits(self, prompt_tokens: List[int]) -> torch.Tensor:
+    def forward_full_prompt_logits(self, prompt_tokens: list[int]) -> torch.Tensor:
         seq_len = len(prompt_tokens)
         toks = torch.tensor(prompt_tokens, dtype=torch.long, device=self.device)
         hidden = self.weights.embed(toks)
@@ -691,9 +782,15 @@ class MonolithicBaselineRunner:
         for layer in self.weights.layers:
             res = hidden
             normed = _qwen2_rmsnorm(hidden, layer.attn_norm_weight, self.cfg.eps)
-            q = layer.q_proj(normed).view(seq_len, self.cfg.num_q_heads, self.cfg.head_dim)
-            k = layer.k_proj(normed).view(seq_len, self.cfg.num_kv_heads, self.cfg.head_dim)
-            v = layer.v_proj(normed).view(seq_len, self.cfg.num_kv_heads, self.cfg.head_dim)
+            q = layer.q_proj(normed).view(
+                seq_len, self.cfg.num_q_heads, self.cfg.head_dim
+            )
+            k = layer.k_proj(normed).view(
+                seq_len, self.cfg.num_kv_heads, self.cfg.head_dim
+            )
+            v = layer.v_proj(normed).view(
+                seq_len, self.cfg.num_kv_heads, self.cfg.head_dim
+            )
 
             q = _eager_apply_rope_2d(q, cos, sin)
             k = _eager_apply_rope_2d(k, cos, sin)
@@ -705,23 +802,27 @@ class MonolithicBaselineRunner:
                 is_causal=(seq_len > 1),
                 enable_gqa=True,
             )
-            hidden = res + layer.o_proj(out.squeeze(0).transpose(0, 1).reshape(seq_len, -1))
+            hidden = res + layer.o_proj(
+                out.squeeze(0).transpose(0, 1).reshape(seq_len, -1)
+            )
 
             f_res = hidden
             fnorm = _qwen2_rmsnorm(hidden, layer.ffn_norm_weight, self.cfg.eps)
             g, u = layer.gate_up_proj(fnorm).chunk(2, dim=-1)
             hidden = f_res + layer.down_proj(F.silu(g) * u)
 
-        last_h = _qwen2_rmsnorm(hidden[-1:], self.weights.final_norm_weight, self.cfg.eps)
+        last_h = _qwen2_rmsnorm(
+            hidden[-1:], self.weights.final_norm_weight, self.cfg.eps
+        )
         return self.weights.lm_head(last_h)
 
     @torch.inference_mode()
     def run_atomic_prefill(
         self,
         req_id: str,
-        prompt_tokens: List[int],
-        sampling_params: Optional[SamplingParams] = None,
-        rng: Optional[torch.Generator] = None,
+        prompt_tokens: list[int],
+        sampling_params: SamplingParams | None = None,
+        rng: torch.Generator | None = None,
     ) -> int:
         slot = self.req_slot_map[req_id]
         seq_len = len(prompt_tokens)
@@ -734,9 +835,15 @@ class MonolithicBaselineRunner:
         for layer_idx, layer in enumerate(self.weights.layers):
             res = hidden
             normed = _qwen2_rmsnorm(hidden, layer.attn_norm_weight, self.cfg.eps)
-            q = layer.q_proj(normed).view(seq_len, self.cfg.num_q_heads, self.cfg.head_dim)
-            k = layer.k_proj(normed).view(seq_len, self.cfg.num_kv_heads, self.cfg.head_dim)
-            v = layer.v_proj(normed).view(seq_len, self.cfg.num_kv_heads, self.cfg.head_dim)
+            q = layer.q_proj(normed).view(
+                seq_len, self.cfg.num_q_heads, self.cfg.head_dim
+            )
+            k = layer.k_proj(normed).view(
+                seq_len, self.cfg.num_kv_heads, self.cfg.head_dim
+            )
+            v = layer.v_proj(normed).view(
+                seq_len, self.cfg.num_kv_heads, self.cfg.head_dim
+            )
 
             q = _eager_apply_rope_2d(q, cos, sin)
             k = _eager_apply_rope_2d(k, cos, sin)
@@ -751,28 +858,32 @@ class MonolithicBaselineRunner:
                 is_causal=(seq_len > 1),
                 enable_gqa=True,
             )
-            hidden = res + layer.o_proj(out.squeeze(0).transpose(0, 1).reshape(seq_len, -1))
+            hidden = res + layer.o_proj(
+                out.squeeze(0).transpose(0, 1).reshape(seq_len, -1)
+            )
 
             f_res = hidden
             fnorm = _qwen2_rmsnorm(hidden, layer.ffn_norm_weight, self.cfg.eps)
             g, u = layer.gate_up_proj(fnorm).chunk(2, dim=-1)
             hidden = f_res + layer.down_proj(F.silu(g) * u)
 
-        last_h = _qwen2_rmsnorm(hidden[-1:], self.weights.final_norm_weight, self.cfg.eps)
+        last_h = _qwen2_rmsnorm(
+            hidden[-1:], self.weights.final_norm_weight, self.cfg.eps
+        )
         logits = self.weights.lm_head(last_h)[0]
         sp = sampling_params if sampling_params is not None else SamplingParams()
         return sample_token_from_logits(logits, sp, rng)
 
     @torch.inference_mode()
-    def run_decode_batch(self, decode_items: List[DecodeBatchItem]) -> Dict[str, int]:
+    def run_decode_batch(self, decode_items: list[DecodeBatchItem]) -> dict[str, int]:
         if not decode_items:
             return {}
         bsz = len(decode_items)
-        req_ids: List[str] = []
-        tok_list: List[int] = []
-        pos_list: List[int] = []
-        sp_list: List[Optional[SamplingParams]] = []
-        rng_list: List[Optional[torch.Generator]] = []
+        req_ids: list[str] = []
+        tok_list: list[int] = []
+        pos_list: list[int] = []
+        sp_list: list[SamplingParams | None] = []
+        rng_list: list[torch.Generator | None] = []
         all_greedy = True
 
         for item in decode_items:
@@ -792,21 +903,33 @@ class MonolithicBaselineRunner:
         toks = torch.tensor(tok_list, dtype=torch.long, device=self.device)
         hidden = self.weights.embed(toks)
 
-        slots = torch.tensor([self.req_slot_map[r] for r in req_ids], dtype=torch.long, device=self.device)
+        slots = torch.tensor(
+            [self.req_slot_map[r] for r in req_ids],
+            dtype=torch.long,
+            device=self.device,
+        )
         pos_t = torch.tensor(pos_list, dtype=torch.long, device=self.device)
         cos = self.weights.cos_cache.index_select(0, pos_t)
         sin = self.weights.sin_cache.index_select(0, pos_t)
 
         max_kv = max(pos_list) + 1
-        kv_range = torch.arange(max_kv, dtype=torch.long, device=self.device).unsqueeze(0)
+        kv_range = torch.arange(max_kv, dtype=torch.long, device=self.device).unsqueeze(
+            0
+        )
         valid_mask = (kv_range <= pos_t.unsqueeze(1)).unsqueeze(1).unsqueeze(2)
 
         for layer_idx, layer in enumerate(self.weights.layers):
             res = hidden
             normed = _qwen2_rmsnorm(hidden, layer.attn_norm_weight, self.cfg.eps)
-            q_all = layer.q_proj(normed).view(bsz, self.cfg.num_q_heads, self.cfg.head_dim)
-            k_all = layer.k_proj(normed).view(bsz, self.cfg.num_kv_heads, self.cfg.head_dim)
-            v_all = layer.v_proj(normed).view(bsz, self.cfg.num_kv_heads, self.cfg.head_dim)
+            q_all = layer.q_proj(normed).view(
+                bsz, self.cfg.num_q_heads, self.cfg.head_dim
+            )
+            k_all = layer.k_proj(normed).view(
+                bsz, self.cfg.num_kv_heads, self.cfg.head_dim
+            )
+            v_all = layer.v_proj(normed).view(
+                bsz, self.cfg.num_kv_heads, self.cfg.head_dim
+            )
 
             q_all = _eager_apply_rope_2d(q_all, cos, sin).unsqueeze(2)
             k_all = _eager_apply_rope_2d(k_all, cos, sin)
@@ -816,7 +939,9 @@ class MonolithicBaselineRunner:
 
             k_b = self.contiguous_kv[layer_idx, 0, slots, :max_kv].permute(0, 2, 1, 3)
             v_b = self.contiguous_kv[layer_idx, 1, slots, :max_kv].permute(0, 2, 1, 3)
-            out = F.scaled_dot_product_attention(q_all, k_b, v_b, attn_mask=valid_mask, is_causal=False, enable_gqa=True)
+            out = F.scaled_dot_product_attention(
+                q_all, k_b, v_b, attn_mask=valid_mask, is_causal=False, enable_gqa=True
+            )
 
             hidden = res + layer.o_proj(out.squeeze(2).reshape(bsz, -1))
             f_res = hidden
@@ -828,9 +953,9 @@ class MonolithicBaselineRunner:
         logits = self.weights.lm_head(last_h)
         if all_greedy:
             next_toks = torch.argmax(logits, dim=-1).tolist()
-            return {rid: tok for rid, tok in zip(req_ids, next_toks)}
+            return {rid: tok for rid, tok in zip(req_ids, next_toks, strict=True)}
 
-        out_map: Dict[str, int] = {}
+        out_map: dict[str, int] = {}
         for row_i, rid in enumerate(req_ids):
             sp = sp_list[row_i] if sp_list[row_i] is not None else SamplingParams()
             out_map[rid] = sample_token_from_logits(logits[row_i], sp, rng_list[row_i])
